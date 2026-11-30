@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>xchain SDK example</title>
+<!--
+  Minimal reference "shell" on top of sdk/xchain.mjs. Plain HTML + one module, no framework, no external requests.
+  The real site replaces the look; the calls stay the same. Every SDK call is marked with  // SDK
+-->
+<style>
+  :root { --bg:#000; --fg:#fff; --mut:#8a8a8a; --line:#2a2a2a; --ok:#7ee08a; --bad:#ff6b6b; --mono: ui-monospace, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 720px; padding: 24px 16px 60px; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin: 0 0 8px; }
+  section { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 14px 0; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #555; background: #111; color: var(--fg); cursor: pointer; }
+  button:disabled { opacity: .4; }
+  input, textarea { width: 100%; font: 14px var(--mono); padding: 8px; background: #050505; color: var(--fg); border: 1px solid #444; border-radius: 8px; margin: 4px 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .mono { font-family: var(--mono); word-break: break-all; } .mut { color: var(--mut); font-size: 13px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  ol.words { columns: 4; font-family: var(--mono); font-size: 13px; margin: 8px 0; } @media (max-width: 520px) { ol.words { columns: 3; } }
+  [hidden] { display: none !important; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; } td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<h1>xchain SDK — example shell</h1>
+<p class="mut">No email, no phone. The key is created in this browser and never leaves it. Status: <span id="status">…</span></p>
+
+<section id="s-start">
+  <h2>1. Account</h2>
+  <div class="row"><button id="create">Create account</button><button id="restoreBtn">I have a code</button><button id="unlockBtn" hidden>Unlock saved account</button></div>
+  <div id="restore" hidden>
+    <textarea id="r-words" placeholder="24 words — or the first of two parts"></textarea>
+    <textarea id="r-part2" placeholder="(only for parts) a second part"></textarea>
+    <div class="row"><input type="file" id="r-file" accept=".xkey"><input id="r-pw" type="password" placeholder="key file password" style="width:220px"></div>
+    <div class="row"><button id="r-go">Open</button></div>
+  </div>
+  <div id="unlock" hidden class="row"><input id="u-pw" type="password" placeholder="device password" style="width:240px"><button id="u-go">Unlock</button></div>
+  <div id="m1" class="mut"></div>
+</section>
+
+<section id="s-backup" hidden>
+  <h2>2. Save your code (pick one or more)</h2>
+  <p class="mut">Address: <span class="mono" id="b-addr"></span></p>
+  <details><summary>24 words on paper</summary><ol class="words" id="b-words"></ol></details>
+  <details><summary>Key file for a USB stick</summary>
+    <div class="row"><input id="b-fpw" type="password" placeholder="file password (10+ chars)" style="width:260px"><button id="b-file">Download .xkey</button></div></details>
+  <details><summary>3 parts — any two open the account</summary><div id="b-parts"></div></details>
+  <p class="mut">Check: type words #<span id="v-idx"></span></p>
+  <div class="row"><input id="v-ans" placeholder="three words separated by spaces"><button id="v-go">Check</button></div>
+  <div class="row"><input id="d-pw" type="password" placeholder="device password (8+), empty = don't save" style="width:320px"><button id="d-go">Continue</button></div>
+  <div id="m2" class="mut"></div>
+</section>
+
+<section id="s-acc" hidden>
+  <h2>3. Account</h2>
+  <div class="row"><b id="a-nick">no nick</b><span class="mono mut" id="a-addr"></span></div>
+  <div class="row">Balance: <b id="a-bal">—</b> <span class="mut" id="a-pend"></span></div>
+  <div class="row"><button id="faucet" hidden>Get 2 test XPC</button><button id="lock">Lock</button></div>
+
+  <h2 style="margin-top:14px">Nick (1 XPC)</h2>
+  <div class="row"><input id="n-name" placeholder="@name" style="width:220px"><button id="n-go" disabled>Buy</button><span id="n-msg" class="mut"></span></div>
+
+  <h2 style="margin-top:14px">Send</h2>
+  <div class="row"><input id="t-to" placeholder="@nick or x…" style="width:280px"><input id="t-amt" placeholder="XPC" style="width:100px"><button id="t-go">Send</button></div>
+  <div id="t-msg" class="mut"></div>
+
+  <h2 style="margin-top:14px">Sign in to this site (server demo)</h2>
+  <div class="row"><button id="login">Sign in with xchain</button><button id="me">Who am I (server)?</button><button id="logout">Sign out</button></div>
+  <div id="l-msg" class="mut mono"></div>
+
+  <h2 style="margin-top:14px">History</h2>
+  <table id="hist"></table>
+</section>
+
+<script type="module">
+import { Account, XChain, formatXPC, XChainError } from '/sdk/xchain.mjs';
+
+// Translate SDK error codes here (the site does this in its own language files).
+const TEXT = { INSUFFICIENT_FUNDS: 'Not enough confirmed XPC', NICK_TAKEN: 'Nick is taken', NICK_RESERVED: 'Nick is reserved', INVALID_NICK: 'Nick: a–z, 0–9, _ (max 32)',
+  BAD_PASSWORD: 'Wrong password', INVALID_WORDS: 'Words are not valid', INVALID_PARTS: 'Need two different parts', NICK_NOT_FOUND: 'No such nick', SELF_SEND: 'That is your own address',
+  INVALID_AMOUNT: 'Invalid amount', NODE_UNAVAILABLE: 'Network unavailable', REJECTED: 'Rejected by the network', WEAK_PASSWORD: 'Password too short' };
+const say = (e) => (e instanceof XChainError ? (TEXT[e.code] ?? e.code) + (e.detail ? ` (${e.detail})` : '') : e.message);
+const $ = (id) => document.getElementById(id);
+const show = (id) => ['s-start', 's-backup', 's-acc'].forEach((s) => ($(s).hidden = s !== id));
+const KEY = 'xchain.example.v1';
+
+const chain = new XChain({ nodes: ['http://127.0.0.1:9101', 'http://127.0.0.1:9102'] }); // SDK
+let me = null; // Account
+const info = await chain.info(); // SDK
+$('status').textContent = `${info.dev ? 'test network' : 'xchain'}, height ${info.height}`;
+if (localStorage.getItem(KEY)) $('unlockBtn').hidden = false;
+
+// ── 1. create / restore / unlock
+$('create').onclick = async () => { me = await Account.create(); startBackup(); }; // SDK
+$('restoreBtn').onclick = () => ($('restore').hidden = false);
+$('unlockBtn').onclick = () => ($('unlock').hidden = false);
+$('r-go').onclick = async () => {
+  try {
+    const f = $('r-file').files[0];
+    if (f) me = await Account.fromKeyFile(await f.text(), $('r-pw').value);                       // SDK
+    else if ($('r-part2').value.trim()) me = await Account.fromParts([$('r-words').value, $('r-part2').value]); // SDK
+    else me = (await Account.fromWords($('r-words').value)).account;                                 // SDK
+    openAccount();
+  } catch (e) { $('m1').textContent = say(e); }
+};
+$('u-go').onclick = async () => {
+  try { me = await Account.unlock(JSON.parse(localStorage.getItem(KEY)), $('u-pw').value); openAccount(); } // SDK
+  catch (e) { $('m1').textContent = say(e); }
+};
+
+// ── 2. backups + check + device password
+let ask = [];
+function startBackup() {
+  $('b-addr').textContent = me.address;
+  $('b-words').innerHTML = me.words().map((w) => `<li>${w}</li>`).join('');                         // SDK
+  $('b-parts').innerHTML = me.parts().map((p) => `<p><b>Part ${p.n}</b></p><ol class="words">${p.words.map((w) => `<li>${w}</li>`).join('')}</ol>`).join(''); // SDK
+  ask = [...new Set(Array.from({ length: 10 }, () => Math.floor(Math.random() * 24)))].slice(0, 3).sort((a, b) => a - b);
+  $('v-idx').textContent = ask.map((i) => i + 1).join(', ');
+  show('s-backup');
+}
+$('b-file').onclick = async () => {
+  try {
+    const { filename, text } = await me.keyFile($('b-fpw').value);                                    // SDK
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([text])), download: filename }); a.click();
+  } catch (e) { $('m2').textContent = say(e); }
+};
+let checked = false;
+$('v-go').onclick = () => {
+  const ans = $('v-ans').value.trim().split(/\s+/);
+  checked = me.checkWords(Object.fromEntries(ask.map((i, k) => [i, ans[k] ?? '']))); // SDK
+  $('m2').innerHTML = checked ? '<span class="ok">Correct</span>' : '<span class="bad">Does not match</span>';
+};
+$('d-go').onclick = async () => {
+  if (!checked) return ($('m2').innerHTML = '<span class="bad">Check the words first</span>');
+  try { if ($('d-pw').value) localStorage.setItem(KEY, JSON.stringify(await me.lock($('d-pw').value))); openAccount(); } // SDK
+  catch (e) { $('m2').textContent = say(e); }
+};
+
+// ── 3. account
+let timer;
+function openAccount() { show('s-acc'); $('a-addr').textContent = me.address; $('faucet').hidden = !info.dev; refresh(); clearInterval(timer); timer = setInterval(refresh, 4000); }
+async function refresh() {
+  try {
+    const a = await chain.account(me.address);                                                       // SDK
+    $('a-bal').textContent = formatXPC(a.balance);
+    $('a-pend').textContent = a.pending ? `+${formatXPC(a.pending)} waiting for seal` : '';
+    $('a-nick').textContent = a.nick ? '@' + a.nick : 'no nick';
+    const h = await chain.history(me.address, { limit: 10 });                                        // SDK
+    $('hist').innerHTML = h.map((i) => `<tr><td>${new Date(i.time).toLocaleTimeString()}</td><td>${i.kind}</td><td>${i.dir === 'in' ? '+' : '−'}${formatXPC(i.amount)}</td><td class="mono">${i.dir === 'in' ? (i.fromNick ? '@' + i.fromNick : (i.from ?? '').slice(0, 10)) : (i.toNick ? '@' + i.toNick : i.to.slice(0, 10))}</td><td>${i.state}</td></tr>`).join('');
+  } catch (e) { $('a-pend').textContent = say(e); }
+}
+$('lock').onclick = () => { clearInterval(timer); me = null; show('s-start'); };
+$('faucet').onclick = async () => { await fetch('/api/faucet', { method: 'POST', body: JSON.stringify({ address: me.address }) }); setTimeout(refresh, 3000); };
+
+$('n-name').oninput = async () => {
+  const s = await chain.nickStatus($('n-name').value);                                                // SDK
+  $('n-go').disabled = s.status !== 'free';
+  $('n-msg').textContent = s.name ? `${s.status}${s.extraWorkBits ? ' · short nick, more device work' : ''}` : '';
+};
+$('n-go').onclick = async () => {
+  try {
+    $('n-go').disabled = true;
+    const r = await chain.claimNick(me, $('n-name').value, { onProgress: (n) => ($('n-msg').textContent = `working… ${n}`) }); // SDK
+    $('n-msg').textContent = 'waiting for seal…';
+    await chain.waitFinal(r.id);                                                                     // SDK
+    $('n-msg').innerHTML = '<span class="ok">yours</span>'; refresh();
+  } catch (e) { $('n-msg').textContent = say(e); }
+};
+$('t-go').onclick = async () => {
+  try {
+    const r = await chain.send(me, $('t-to').value, $('t-amt').value);                               // SDK
+    $('t-msg').textContent = 'sent, waiting for seal…';
+    await chain.waitFinal(r.id);                                                                     // SDK
+    $('t-msg').innerHTML = '<span class="ok">sealed</span>'; refresh();
+  } catch (e) { $('t-msg').textContent = say(e); }
+};
+
+// ── sign in: the site's server only learns the address
+$('login').onclick = async () => {
+  const challenge = await (await fetch('/api/auth/challenge')).json();
+  const proof = await me.signLogin(challenge);                                                       // SDK
+  const r = await (await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proof }) })).json();
+  $('l-msg').textContent = r.address ? `signed in as ${r.address}` : `refused: ${r.error}`;
+};
+$('me').onclick = async () => { $('l-msg').textContent = JSON.stringify(await (await fetch('/api/auth/me')).json()); };
+$('logout').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST' }); $('l-msg').textContent = 'signed out'; };
+</script>
+</body>
+</html>

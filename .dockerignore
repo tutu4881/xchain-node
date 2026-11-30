@@ -1,0 +1,6 @@
+data/
+data-*/
+keystore/
+node_modules/
+*.log
+.git/
