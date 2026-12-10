@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xchain network</title>
+<style>
+  :root {
+    --bg:#0d0f13; --panel:#151821; --card:#1b1f29; --line:#262b36;
+    --text:#dde2ea; --mute:#7b8494; --ok:#3ecf8e; --bad:#ff5d5d; --warn:#f0b44c; --acc:#7aa7ff;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.45 ui-monospace,Consolas,monospace; }
+  header { padding:14px 16px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:6px 20px; align-items:baseline; }
+  h1 { margin:0; font-size:16px; }
+  .hint { color:var(--mute); }
+  main { padding:12px 16px 32px; display:grid; gap:12px; }
+  .top { display:grid; grid-template-columns:minmax(260px, 360px) minmax(0,1fr); gap:12px; }
+  @media (max-width:900px) { .top { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; min-width:0; }
+  h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 8px; font-weight:600; }
+  #graph svg { width:100%; height:auto; display:block; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px; min-width:0; }
+  .card.off { border-color:var(--warn); } .card.down { opacity:.45; }
+  .card .head { display:flex; align-items:center; gap:8px; }
+  .card .head b { font-size:14px; }
+  .chip { padding:1px 7px; border-radius:99px; font-size:11px; color:#0d0f13; font-weight:700; }
+  .card button { margin-left:auto; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:3px 9px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button.sel { border-color:var(--acc); color:var(--acc); }
+  .meta { color:var(--mute); margin-top:4px; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); } .ok { color:var(--ok); }
+  .meta b { color:var(--text); font-weight:600; }
+  .ev { color:var(--mute); font-size:12px; overflow-wrap:anywhere; margin-top:2px; }
+  .ev b { color:var(--text); font-weight:400; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; align-items:center; }
+  #lattice { overflow:auto; border-radius:8px; }
+  pre { margin:0; color:var(--mute); white-space:pre-wrap; }
+  pre b { color:var(--acc); font-weight:400; }
+</style>
+</head>
+<body>
+<header>
+  <h1>xchain · network</h1>
+  <span class="hint">node colour = fingerprint of its lattice · same colour = the nodes agree · green outline = validator of the epoch</span>
+</header>
+<main>
+  <div class="top">
+    <div class="panel"><h2>Who is connected to whom (TCP)</h2><div id="graph"></div></div>
+    <div class="panel"><h2>Nodes</h2><div class="cards" id="cards"></div></div>
+  </div>
+  <div class="panel">
+    <div class="tabs"><h2 style="margin:0 8px 0 0">The X lattice as seen by</h2><span id="tabs"></span></div>
+    <div id="lattice"></div>
+  </div>
+  <div class="panel">
+    <h2>Commands</h2>
+<pre><b>node cli.mjs send</b> user1 user2 7,17,77 --node 2
+<b>node cli.mjs status</b>
+<b>node cli.mjs offline</b> 3   /   <b>node cli.mjs online</b> 3
+<b>node cli.mjs orphan-test</b>      a child before its parent
+<b>node cli.mjs double-spend</b>     one token to two people through different nodes → a seal heals the split
+<b>node cli.mjs seals</b>            who proposed a seal, who voted
+<b>node cli.mjs send</b> user1 user2 5 --hold 30   a transfer with a 30 s undo window
+<b>node cli.mjs undo</b> user1         undo the last unsealed transfer
+<b>node cli.mjs undo-test</b>          undo with a cascade, «too late», instant
+<b>node cli.mjs validators</b>         epoch set, weights, stake
+<b>node cli.mjs stake</b> user1 node5 1-100   /   <b>unstake</b> user1 1-100
+<b>node cli.mjs stake-test</b>         node5 joins, node4 drops out, weighted quorum
+<b>node cli.mjs slash-test</b>         rewards, unlocking, double-vote penalty, downtime
+<b>node cli.mjs double-vote</b> node5  make a validator vote twice</pre>
+  </div>
+</main>
+
+<script>
+const XPC = (u) => (u / 1000).toLocaleString('uk-UA', { maximumFractionDigits: 3 });
+const XPC = (u) => (u / 1000).toLocaleString('uk-UA', { maximumFractionDigits: 3 });
+const MAX = 9;
+const host = location.hostname || '127.0.0.1';
+const url = (n) => `http://${host}:${9100 + n}`;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const hue = (fp) => parseInt(fp.slice(0, 4), 16) % 360;
+const state = {};       // n → status | null
+const seenNodes = new Set();
+let selected = 1;
+let shownKey = '';
+
+async function poll() {
+  await Promise.all(Array.from({ length: MAX }, (_, k) => k + 1).map(async (n) => {
+    try {
+      const r = await fetch(`${url(n)}/status`, { signal: AbortSignal.timeout(900) });
+      state[n] = await r.json();
+      seenNodes.add(n);
+    } catch { state[n] = null; }
+  }));
+  render();
+}
+
+function render() {
+  const nodes = [...seenNodes].sort((a, b) => a - b);
+  renderGraph(nodes);
+  document.getElementById('cards').innerHTML = nodes.map((n) => card(n, state[n])).join('');
+  document.getElementById('tabs').innerHTML = nodes.map((n) =>
+    `<button data-sel="${n}" class="${n === selected ? 'sel' : ''}">node${n}</button>`).join(' ');
+  loadLattice();
+}
+
+function renderGraph(nodes) {
+  const W = 320, H = 260, R = 95, cx = W / 2, cy = H / 2;
+  const pos = {};
+  nodes.forEach((n, k) => {
+    const a = -Math.PI / 2 + (k / Math.max(1, nodes.length)) * Math.PI * 2;
+    pos[`node${n}`] = { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), n };
+  });
+  const edges = new Set();
+  for (const n of nodes) for (const p of state[n]?.peers ?? []) edges.add([`node${n}`, p.id].sort().join('|'));
+  const lines = [...edges].map((e) => {
+    const [a, b] = e.split('|');
+    if (!pos[a] || !pos[b]) return '';
+    return `<line x1="${pos[a].x}" y1="${pos[a].y}" x2="${pos[b].x}" y2="${pos[b].y}" stroke="#7aa7ff" stroke-width="2" opacity=".55"/>`;
+  }).join('');
+  const circles = nodes.map((n) => {
+    const p = pos[`node${n}`];
+    const s = state[n];
+    const fill = !s ? '#33363d' : `hsl(${hue(s.fingerprint)} 65% 55%)`;
+    const stroke = !s ? '#ff5d5d' : !s.online ? '#f0b44c' : s.consensus.myWeight ? '#3ecf8e' : '#5b6170';
+    return `<g><circle cx="${p.x}" cy="${p.y}" r="24" fill="${fill}" stroke="${stroke}" stroke-width="2" ${s && !s.online ? 'stroke-dasharray="4 3"' : ''}/>
+      <text x="${p.x}" y="${p.y - 2}" text-anchor="middle" fill="#0d0f13" font-weight="700" font-size="12">${n}</text>
+      <text x="${p.x}" y="${p.y + 12}" text-anchor="middle" fill="#0d0f13" font-size="10">${s ? '🔏' + s.sealCount : '—'}</text></g>`;
+  }).join('');
+  document.getElementById('graph').innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${lines}${circles}</svg>`;
+}
+
+function card(n, s) {
+  if (!s) return `<div class="card down"><div class="head"><b>node${n}</b></div><div class="meta bad">not responding</div></div>`;
+  const peers = s.peers.map((p) => p.id).sort().join(', ') || '—';
+  const ev = s.events.slice(0, 6).map((e) => `<div class="ev">${new Date(e.t).toLocaleTimeString('uk')} <b>${esc(e.msg)}</b></div>`).join('');
+  return `<div class="card ${s.online ? '' : 'off'}">
+    <div class="head"><b>node${n}</b>
+      <span class="chip" style="background:hsl(${hue(s.fingerprint)} 65% 55%)">${s.fingerprint}</span>
+      <button data-n="${n}" data-online="${s.online}">${s.online ? '🔌 disconnect' : '🔗 bring back'}</button></div>
+    <div class="meta">${s.consensus.myWeight ? `<span class="ok">validator · weight ${s.consensus.myWeight}/${s.consensus.totalWeight}</span>` : 'not a validator of this epoch'} · TCP :${s.tcp} · peers: ${esc(peers)}${s.online ? '' : ' · <span class="warn">offline</span>'}</div>
+    <div class="meta">👑 epoch ${s.stake.epoch} (≈ ${Math.ceil(s.stake.epochLeftMs / 1000)} s to the next): ${s.stake.set.map((v) => `${esc(v.name)}:${XPC(v.weight)} · ${v.commission}%${v.misses ? ` <span class="warn">(missed ${v.misses} of ${v.turns})</span>` : ''}`).join(', ')}</div>
+    <div class="meta">🎁 minted ${XPC(s.stake.supply.minted)} XPC · 🔥 burned ${XPC(s.stake.supply.burned - s.stake.supply.fees)} · 🏦 network wallet ${XPC(s.stake.supply.feeBalance)} · nicks ${s.stake.supply.nicks}${s.stake.jailed.length ? ` · <span class="bad">⚖ excluded: ${esc(s.stake.jailed.map((j) => j.name).join(', '))}</span>` : ''}${s.stake.benched.length ? ` · <span class="warn">⏸ skip the epoch: ${esc(s.stake.benched.map((b) => b.name).join(', '))}</span>` : ''}</div>
+    <div class="meta">🔏 seals <b>${s.sealCount}</b> · final X <b>${s.final}</b> · unsealed <b>${s.pending}</b></div>
+    ${s.candidates ? `<div class="meta">seal #${s.consensus.height}: round ${s.consensus.round}, proposer ${esc(s.consensus.proposer)}${s.consensus.votes.map((v) => ` · vote weight ${v.weight}, needed ${s.consensus.quorum}`).join('')}</div>` : ''}
+    <div class="meta">${[
+      s.conflicts.length && `<span class="bad">conflicts: ${s.conflicts.length}</span>`,
+      s.rejected.length && `<span class="bad">rejected by a seal: ${s.rejected.length}</span>`,
+      s.cancelled.length && `<span class="warn">↩ undone: ${s.cancelled.length}</span>`,
+      s.blocked.length && `<span class="warn">waiting for a seal: ${s.blocked.length}</span>`,
+      s.orphans.length && `<span class="warn">orphans: ${s.orphans.length}</span>`,
+    ].filter(Boolean).join(' · ') || 'no conflicts'}</div>
+    ${s.holding.slice(0, 4).map((h) => `<div class="ev warn">⏳ ${esc(h.text)} — can still be undone for ${Math.ceil(h.left / 1000)} s</div>`).join('')}
+    ${s.cancelled.slice(0, 3).map((c) => `<div class="ev warn">↩ ${esc(c.text)}</div>`).join('')}
+    ${s.seals.slice(0, 3).map((x) => `<div class="ev">🔏 #${x.h}: ${x.xs} objects · ${x.votes} votes · ${esc(x.proposer)}${x.round ? ` (round ${x.round})` : ''}</div>`).join('')}
+    ${ev}
+  </div>`;
+}
+
+async function loadLattice() {
+  const s = state[selected];
+  const key = s ? `${selected}:${s.fingerprint}:${s.conflicts.length}:${s.xs}:${s.sealCount}` : `${selected}:down`;
+  if (key === shownKey) return;
+  shownKey = key;
+  const box = document.getElementById('lattice');
+  if (!s) { box.innerHTML = '<div class="meta bad">the node is not responding</div>'; return; }
+  try { box.innerHTML = await (await fetch(`${url(selected)}/lattice.svg`)).text(); }
+  catch { box.innerHTML = '<div class="meta bad">could not load</div>'; }
+}
+
+document.addEventListener('click', async (e) => {
+  const sel = e.target.closest('[data-sel]');
+  if (sel) { selected = +sel.dataset.sel; shownKey = ''; render(); return; }
+  const b = e.target.closest('button[data-n]');
+  if (!b) return;
+  await fetch(`${url(+b.dataset.n)}/offline`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ offline: b.dataset.online === 'true' }),
+  });
+  poll();
+});
+
+poll();
+setInterval(poll, 1200);
+</script>
+</body>
+</html>

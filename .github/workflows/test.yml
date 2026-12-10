@@ -1,0 +1,18 @@
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: rules, network pieces, releases, fuzzing, NIST vectors
+        run: |
+          for t in chain open tools ranks swap launch sync-budget msg release-share fuzz acvp; do
+            echo "::group::$t"
+            node test/$t.test.mjs
+            echo "::endgroup::"
+          done

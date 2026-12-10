@@ -1,0 +1,588 @@
+﻿<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>xchain · account</title>
+<!-- No third-party fonts, scripts or counters: the page talks to nobody but the xchain node. -->
+<style>
+  :root { --bg:#000; --fg:#fff; --mut:#8a8a8a; --dim:#4a4a4a; --line:#262626; --line2:#3a3a3a; --card:#0b0b0b; --ok:#7ee08a; --warn:#ffcf5c; --bad:#ff6b6b; --mono: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 24px 16px 60px; }
+  main { width: 100%; max-width: 640px; }
+  header { width: 100%; max-width: 640px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }
+  .logo { font: 700 22px/1 var(--mono); letter-spacing: .18em; }
+  .logo small { color: var(--mut); font-weight: 400; letter-spacing: .05em; font-size: 11px; margin-left: 8px; }
+  .net { font: 11px var(--mono); color: var(--mut); border: 1px solid var(--line2); padding: 3px 8px; border-radius: 20px; }
+  .net.dev { color: var(--warn); border-color: #5a4a1a; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 10px; font-weight: 650; letter-spacing: -.01em; }
+  h2 { font-size: 17px; margin: 0 0 6px; font-weight: 600; }
+  p { margin: 0 0 12px; color: #cfcfcf; }
+  .mut { color: var(--mut); } .small { font-size: 13px; }
+  .screen { display: none; animation: in .25s ease; } .screen.on { display: block; }
+  @keyframes in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin: 14px 0; }
+  .card.pick { cursor: pointer; transition: border-color .15s; position: relative; }
+  .card.pick:hover { border-color: var(--line2); }
+  .card.done { border-color: #2d5a34; }
+  .card.done .badge { display: inline-block; }
+  .badge { display: none; position: absolute; right: 14px; top: 14px; font: 11px var(--mono); color: var(--ok); border: 1px solid #2d5a34; padding: 2px 8px; border-radius: 20px; }
+  .tag { font: 11px var(--mono); color: var(--mut); border: 1px solid var(--line2); padding: 1px 7px; border-radius: 20px; margin-left: 6px; vertical-align: 2px; }
+  .tag.rec { color: var(--ok); border-color: #2d5a34; }
+  button { font: inherit; cursor: pointer; border-radius: 10px; padding: 11px 18px; border: 1px solid var(--line2); background: transparent; color: var(--fg); }
+  button:hover:not(:disabled) { border-color: #777; }
+  button.main { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
+  button.main:hover:not(:disabled) { background: #ddd; }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  button.link { border: 0; padding: 0; color: var(--mut); text-decoration: underline; text-underline-offset: 3px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .grow { flex: 1; }
+  input, textarea { width: 100%; font: 15px var(--mono); color: var(--fg); background: #050505; border: 1px solid var(--line2); border-radius: 10px; padding: 11px 12px; outline: none; }
+  input:focus, textarea:focus { border-color: #888; }
+  textarea { min-height: 96px; resize: vertical; line-height: 1.6; }
+  label { display: block; font-size: 13px; color: var(--mut); margin: 10px 0 5px; }
+  .addr { font: 14px var(--mono); word-break: break-all; background: #050505; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .words { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin: 12px 0; font-family: var(--mono); }
+  .words div { background: #050505; border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; font-size: 14px; }
+  .words div b { color: var(--dim); font-weight: 400; display: inline-block; width: 22px; font-size: 11px; }
+  .blur { filter: blur(7px); user-select: none; pointer-events: none; }
+  .veil { position: relative; }
+  .veil > button { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; background: #000; }
+  .msg { font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); } .msg.warn { color: var(--warn); }
+  .steps { display: flex; gap: 6px; margin-bottom: 22px; }
+  .steps i { flex: 1; height: 3px; border-radius: 3px; background: var(--line); }
+  .steps i.on { background: var(--fg); }
+  .warnbox { border: 1px solid #5a4a1a; background: #120f04; color: #f3dca0; border-radius: 12px; padding: 12px 14px; font-size: 14px; margin: 14px 0; }
+  .tabs { display: flex; gap: 6px; margin: 12px 0; flex-wrap: wrap; }
+  .tabs button { padding: 7px 12px; font-size: 13px; }
+  .tabs button.on { background: var(--fg); color: var(--bg); }
+  .big { font: 600 34px/1.1 var(--mono); letter-spacing: -.02em; }
+  .nick { font: 600 22px var(--mono); }
+  .bar { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--fg); transition: width .2s; }
+  .soon { opacity: .55; cursor: default; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .kv:last-child { border: 0; }
+  .kv span:first-child { color: var(--mut); }
+  ul.plain { margin: 6px 0 0; padding-left: 18px; color: #cfcfcf; font-size: 14px; } ul.plain li { margin: 3px 0; }
+  .partcard { border: 1px dashed var(--line2); border-radius: 12px; padding: 12px; margin: 10px 0; }
+  footer { margin-top: 40px; color: var(--dim); font: 11px var(--mono); text-align: center; max-width: 640px; }
+  #print { display: none; }
+  @media (max-width: 520px) { .words { grid-template-columns: repeat(3, 1fr); } .grid2 { grid-template-columns: 1fr; } h1 { font-size: 22px; } }
+  @media print {
+    body > *:not(#print) { display: none !important; }
+    #print { display: block !important; color: #000; background: #fff; font-family: var(--mono); padding: 10mm; }
+    #print h3 { margin: 0 0 4mm; font-size: 16pt; } #print .pw { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; margin: 6mm 0; }
+    #print .pw div { border: 1px solid #000; padding: 2.5mm; font-size: 12pt; } #print .pw b { font-weight: 400; color: #666; margin-right: 2mm; }
+    #print p { color: #000; font-size: 10pt; } html, body { background: #fff; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">xchain<small>account on xchain</small></div>
+  <div class="net" id="net">…</div>
+</header>
+<main>
+
+<!-- ───────── start ───────── -->
+<section class="screen" id="s-start">
+  <h1>An account without email, without a phone, without a password on a server</h1>
+  <p>Your account is a wallet in the chain. The key is created here, in the browser, and is never sent anywhere. We do not know who you are and cannot find out.</p>
+  <div class="card">
+    <ul class="plain">
+      <li>You get a <b>wallet address</b> and an <b>access code</b> — they are the login and the password at once.</li>
+      <li>A nick (@name) is bought separately for 1 XPC — whenever you want.</li>
+      <li>Access cannot be restored without the code — not even by us. So next we help you keep it safe.</li>
+    </ul>
+  </div>
+  <div class="row"><button class="main" id="b-create">Create an account</button><button id="b-have">I already have a code</button></div>
+</section>
+
+<!-- ───────── sign-in on this device ───────── -->
+<section class="screen" id="s-unlock">
+  <h1>Welcome back</h1>
+  <p class="mut">An account is saved on this device:</p>
+  <div class="addr" id="u-addr"></div>
+  <label for="u-pw">This device's password</label>
+  <input id="u-pw" type="password" autocomplete="current-password">
+  <div class="msg" id="u-msg"></div>
+  <div class="row"><button class="main" id="b-unlock">Sign in</button><button class="link" id="b-other">Another account / new</button></div>
+</section>
+
+<!-- ───────── creation: address ───────── -->
+<section class="screen" id="s-made">
+  <div class="steps"><i class="on"></i><i></i><i></i><i></i></div>
+  <h1>Account created</h1>
+  <p class="mut small" id="m-time"></p>
+  <label>Wallet address — it can be shown to anyone</label>
+  <div class="addr" id="m-addr"></div>
+  <div class="card">
+    <h2>No nick yet</h2>
+    <p class="small mut" style="margin:0">The address is your account. A nick (@name instead of a long address) can be bought for 1 XPC after sign-up. Later it will unlock extra features, such as messages.</p>
+  </div>
+  <div class="warnbox"><b>Next — the most important part.</b> The access code is the only key to the account. Whoever has the code has the account. Lose it — and access is gone forever, there is no «reset by email».</div>
+  <button class="main" id="b-tobackup">Save the code →</button>
+</section>
+
+<!-- ───────── how to save the code ───────── -->
+<section class="screen" id="s-backup">
+  <div class="steps"><i class="on"></i><i class="on"></i><i></i><i></i></div>
+  <h1>How to save the code?</h1>
+  <p>Pick one way or several — whatever suits you. The most reliable: paper <i>and</i> a file in different places.</p>
+
+  <div class="card pick" id="c-words">
+    <span class="badge">✓ saved</span>
+    <h2>24 words on paper <span class="tag rec">recommended</span></h2>
+    <p class="small mut">Write them by hand or print them. Not afraid of hacks, viruses or a broken phone. One typo in a word is fixed by the system itself.</p>
+    <div class="more" hidden>
+      <div class="veil"><div class="words blur" id="w-grid"></div><button id="b-reveal">Show the words</button></div>
+      <ul class="plain small">
+        <li>Do not photograph them or copy them into notes or messengers — they can be found there.</li>
+        <li>Keep them where you keep documents. Two copies in different places are fine.</li>
+      </ul>
+      <div class="row" style="margin-top:12px"><button id="b-printw">Print a card</button><button class="main" id="b-wdone">I wrote the words down</button></div>
+    </div>
+  </div>
+
+  <div class="card pick" id="c-file">
+    <span class="badge">✓ saved</span>
+    <h2>Key file on a USB stick <span class="tag">USB</span></h2>
+    <p class="small mut">An encrypted <code>.xkey</code> file. Without the password it is useless, so losing the stick is not scary. Handy for restoring without retyping the words.</p>
+    <div class="more" hidden>
+      <label for="f-pw1">Password for the file (10 characters or more; it also has to be remembered or written down separately)</label>
+      <input id="f-pw1" type="password" autocomplete="new-password">
+      <label for="f-pw2">Once more</label>
+      <input id="f-pw2" type="password" autocomplete="new-password">
+      <div class="msg" id="f-msg"></div>
+      <ul class="plain small"><li>Save the file to a USB stick, not only to this computer.</li><li>Best — two sticks in different places.</li></ul>
+      <div class="row" style="margin-top:12px"><button class="main" id="b-file">Download the key file</button></div>
+    </div>
+  </div>
+
+  <div class="card pick" id="c-parts">
+    <span class="badge">✓ saved</span>
+    <h2>Three parts — any two open it</h2>
+    <p class="small mut">The code is split into 3 parts of 24 words. One part says nothing about the code. Lost one — the other two still open the account. One stolen — the thief gets nothing.</p>
+    <div class="more" hidden>
+      <p class="small">For example: <b>1</b> — at home on paper, <b>2</b> — with a person you trust (in an envelope), <b>3</b> — on a USB stick.</p>
+      <div id="p-list"></div>
+      <div class="row" style="margin-top:8px"><button class="main" id="b-pdone">I saved all three parts</button></div>
+    </div>
+  </div>
+
+  <div class="card soon">
+    <h2>Hardware key <span class="tag">soon</span></h2>
+    <p class="small mut" style="margin:0">A YubiKey or a phone passkey: the code is encrypted with a key that cannot be copied. Coming in the next stages.</p>
+  </div>
+
+  <div class="msg" id="bk-msg"></div>
+  <div class="row"><button class="main" id="b-toverify" disabled>Next — check →</button></div>
+</section>
+
+<!-- ───────── check ───────── -->
+<section class="screen" id="s-verify">
+  <div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+  <h1>Let's check the code is saved correctly</h1>
+  <p id="v-text"></p>
+  <div id="v-fields"></div>
+  <div class="msg" id="v-msg"></div>
+  <div class="row"><button class="main" id="b-verify">Check</button><button class="link" id="b-vback">← back</button></div>
+</section>
+
+<!-- ───────── device password ───────── -->
+<section class="screen" id="s-device">
+  <div class="steps"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div>
+  <h1>Sign in on this device</h1>
+  <p>So you do not have to type the code every time, it can be saved on this device encrypted. Only a short device password will be needed.</p>
+  <label for="d-pw">This device's password (8 characters or more)</label>
+  <input id="d-pw" type="password" autocomplete="new-password">
+  <div class="msg" id="d-msg"></div>
+  <div class="row"><button class="main" id="b-device">Save and sign in</button><button id="b-nodevice">Do not save — this session only</button></div>
+  <p class="small mut" style="margin-top:14px">On someone else's or a shared computer choose «do not save».</p>
+</section>
+
+<!-- ───────── recovery ───────── -->
+<section class="screen" id="s-restore">
+  <h1>Sign in with a code</h1>
+  <div class="tabs" id="r-tabs"><button data-t="words" class="on">24 words</button><button data-t="parts">Two parts of three</button><button data-t="file">Key file</button></div>
+  <div data-r="words"><label>24 words separated by spaces</label><textarea id="r-words" spellcheck="false" autocomplete="off"></textarea></div>
+  <div data-r="parts" hidden><label>A part (any)</label><textarea id="r-p1" spellcheck="false"></textarea><label>Another part</label><textarea id="r-p2" spellcheck="false"></textarea></div>
+  <div data-r="file" hidden><label>.xkey file</label><input id="r-file" type="file" accept=".xkey,application/json"><label>File password</label><input id="r-fpw" type="password"></div>
+  <div class="msg" id="r-msg"></div>
+  <div class="row"><button class="main" id="b-restore">Open the account</button><button class="link" id="b-rback">← back</button></div>
+</section>
+
+<!-- ───────── account ───────── -->
+<section class="screen" id="s-acc">
+  <div class="row" style="justify-content:space-between;align-items:flex-start">
+    <div>
+      <div class="nick" id="a-nick">no nick</div>
+      <div class="small mut" style="font-family:var(--mono)" id="a-short"></div>
+    </div>
+    <button id="b-lock">Sign out</button>
+  </div>
+  <div class="card">
+    <div class="small mut">Balance</div>
+    <div class="big" id="a-bal">—</div>
+    <div class="small mut" id="a-pend"></div>
+    <div class="row" style="margin-top:12px" id="a-faucetrow" hidden><button id="b-faucet">Get 2 test XPC</button><span class="small mut">test network only</span></div>
+    <div class="msg" id="a-fmsg"></div>
+  </div>
+
+  <div class="card" id="a-nickcard">
+    <h2>Nick</h2>
+    <p class="small mut">@name instead of an address: people can send you XPC by nick. Price — 1 XPC (once). Latin letters, digits, «_», up to 32 characters. A nick can be sold or swapped — fairly, through the chain.</p>
+    <div class="row"><input class="grow" id="n-name" placeholder="@your_nick" autocomplete="off" spellcheck="false"><button class="main" id="b-nick" disabled>Buy for 1 XPC</button></div>
+    <div class="msg" id="n-msg"></div>
+    <div class="bar" id="n-bar" hidden><i></i></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Receive</h2>
+      <p class="small mut">Your address:</p>
+      <div class="addr small" id="a-addr"></div>
+      <div class="row" style="margin-top:10px"><button id="b-copy">Copy</button></div>
+    </div>
+    <div class="card">
+      <h2>Send</h2>
+      <input id="t-to" placeholder="@nick or address x…" spellcheck="false" autocomplete="off">
+      <div class="row" style="margin-top:8px"><input class="grow" id="t-amt" placeholder="amount XPC" inputmode="decimal"><button class="main" id="b-send">→</button></div>
+      <div class="msg" id="t-msg"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Security</h2>
+    <div class="kv"><span>Code saved</span><span id="a-backups">—</span></div>
+    <div class="kv"><span>On this device</span><span id="a-device">—</span></div>
+    <div class="kv"><span>Guardians (recovery through people you trust)</span><span class="mut">soon</span></div>
+    <div class="kv"><span>Email, phone, name</span><span class="mut">not needed and not stored</span></div>
+  </div>
+  <div class="card soon">
+    <h2>Messages <span class="tag">soon</span></h2>
+    <p class="small mut" style="margin:0">Private messages between nicks, encrypted with the account keys — without email or phone numbers.</p>
+  </div>
+</section>
+
+</main>
+<footer>the key lives only in this browser · the page does not talk to third-party sites · ML-DSA-87 + Ed25519</footer>
+<div id="print"></div>
+
+<script type="module">
+import * as X from '/sdk/xcrypto.mjs';
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'xchain.wallet.v1';
+const st = { cfg: null, kp: null, entropy: null, words: null, parts: null, done: new Set(), timer: null };
+
+const show = (id) => { document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + id)); scrollTo(0, 0); };
+const msg = (id, text, cls = '') => { const e = $(id); e.textContent = text; e.className = 'msg ' + cls; };
+const fmt = (u) => { const w = Math.floor(u / 1000), f = String(u % 1000).padStart(3, '0').replace(/0+$/, ''); return w.toLocaleString('uk-UA') + (f ? ',' + f : '') + ' XPC'; };
+const parseAmt = (s) => { const t = String(s).trim().replace(',', '.'); if (!/^\d+(\.\d{1,3})?$/.test(t)) throw new Error('amount — a number of XPC, up to 3 decimal places'); const [a, b = ''] = t.split('.'); return Number(a) * 1000 + Number(b.padEnd(3, '0')); };
+const saved = () => { try { return JSON.parse(localStorage.getItem(STORE)); } catch { return null; } };
+const tick = () => new Promise((r) => setTimeout(r, 30));
+
+// ── nodes: the first one that answers
+async function node(path, body) {
+  let last;
+  for (const base of st.cfg.nodes) {
+    try {
+      const r = await fetch(base + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+      const j = await r.json();
+      if (r.status === 404) return { notFound: true, ...j };
+      if (!r.ok && !j.status) throw new Error(j.error ?? 'HTTP ' + r.status);
+      return j;
+    } catch (e) { last = e; }
+  }
+  throw new Error('xchain nodes do not answer' + (last ? ` (${last.message})` : ''));
+}
+
+// ── start
+async function boot() {
+  st.cfg = await (await fetch('/api/wallet-config')).json();
+  $('net').textContent = st.cfg.dev ? 'test network' : 'xchain';
+  $('net').classList.toggle('dev', st.cfg.dev);
+  setTimeout(() => X.wordlist(), 50); // the word list — in advance, so later it is instant
+  const s = saved();
+  if (s) { $('u-addr').textContent = s.address; show('unlock'); } else show('start');
+}
+
+// ── creation
+$('b-create').onclick = async () => {
+  $('b-create').disabled = true; $('b-create').textContent = 'Creating the key…';
+  await tick();
+  st.entropy = X.randomBytes(32);
+  st.kp = await X.Keypair.fromEntropy(st.entropy);
+  st.words = X.toWords(st.entropy);
+  st.parts = null; st.done = new Set();
+  $('m-addr').textContent = st.kp.address;
+  $('m-time').textContent = 'The key was created in this browser: post-quantum signature ML-DSA-87 + Ed25519.';
+  $('b-create').disabled = false; $('b-create').textContent = 'Create an account';
+  show('made');
+};
+$('b-tobackup').onclick = () => { renderWords(); show('backup'); };
+
+function renderWords() {
+  $('w-grid').innerHTML = st.words.map((w, i) => `<div><b>${i + 1}</b>${w}</div>`).join('');
+  $('w-grid').classList.add('blur'); $('b-reveal').hidden = false;
+}
+$('b-reveal').onclick = (e) => { e.stopPropagation(); $('w-grid').classList.remove('blur'); $('b-reveal').hidden = true; };
+
+// expanding the cards
+for (const id of ['c-words', 'c-file', 'c-parts']) {
+  $(id).addEventListener('click', (e) => {
+    if (e.target.closest('.more')) return;
+    const more = $(id).querySelector('.more');
+    more.hidden = !more.hidden;
+    if (id === 'c-parts' && !st.parts) renderParts();
+  });
+}
+const markDone = (k) => {
+  st.done.add(k);
+  $('c-' + k).classList.add('done');
+  $('c-' + k).querySelector('.more').hidden = true;
+  $('b-toverify').disabled = false;
+  msg('bk-msg', `Saved: ${[...st.done].map(label).join(', ')}. You can add another way or move on.`, 'ok');
+};
+const label = (k) => ({ words: '24 words', file: 'key file', parts: '3 parts' }[k]);
+
+// printing
+function printCard(title, words, note) {
+  $('print').innerHTML = `<h3>xchain · ${title}</h3><p>Address: ${st.kp.address}</p>
+    <div class="pw">${words.map((w, i) => `<div><b>${i + 1}</b>${w}</div>`).join('')}</div>
+    <p>${note}</p><p>Date: ____________ &nbsp; Where the copy is: ______________________</p>`;
+  window.print();
+}
+$('b-printw').onclick = (e) => { e.stopPropagation(); printCard('access code (24 words)', st.words, 'Do not show it to anyone and do not photograph it. Whoever has these words has the account. Without them it cannot be restored.'); };
+$('b-wdone').onclick = (e) => { e.stopPropagation(); if (!$('w-grid').classList.contains('blur')) markDone('words'); else msg('bk-msg', 'First open the words and write them down.', 'warn'); };
+
+// key file
+$('b-file').onclick = async (e) => {
+  e.stopPropagation();
+  const a = $('f-pw1').value, b = $('f-pw2').value;
+  if (a.length < 10) return msg('f-msg', 'Password — at least 10 characters.', 'bad');
+  if (a !== b) return msg('f-msg', 'The passwords do not match.', 'bad');
+  msg('f-msg', 'Encrypting…');
+  const box = await X.lockSecret(st.entropy, a, st.kp.address);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(box, null, 1)], { type: 'application/json' }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: `xchain-${st.kp.address.slice(1, 9)}.xkey` });
+  link.click(); URL.revokeObjectURL(url);
+  st.fileBox = box;
+  msg('f-msg', 'File downloaded. Move it to a USB stick.', 'ok');
+  markDone('file');
+};
+
+// parts
+function renderParts() {
+  st.parts = X.splitSecret(st.entropy);
+  $('p-list').innerHTML = st.parts.map((p) => `<div class="partcard"><div class="row" style="justify-content:space-between"><b>Part ${p.n} of 3</b><button data-p="${p.n}">Print</button></div>
+    <div class="words">${p.words.map((w, i) => `<div><b>${i + 1}</b>${w}</div>`).join('')}</div></div>`).join('');
+  $('p-list').querySelectorAll('button[data-p]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const p = st.parts[b.dataset.p - 1]; printCard(`part ${p.n} of 3`, p.words, 'One part opens nothing. Any TWO of the three open the account. Keep the parts in different places.'); }));
+}
+$('b-pdone').onclick = (e) => { e.stopPropagation(); markDone('parts'); };
+
+// ── check (by the first chosen way)
+let vcheck = null;
+$('b-toverify').onclick = () => {
+  const pick = (n) => { const s = new Set(); while (s.size < n) s.add(Math.floor(Math.random() * 24)); return [...s].sort((a, b) => a - b); };
+  if (st.done.has('words') || st.done.has('parts')) {
+    const useParts = !st.done.has('words');
+    const src = useParts ? st.parts[1].words : st.words;
+    const idx = pick(3);
+    $('v-text').textContent = useParts ? 'Enter the words of PART 2 at these numbers:' : 'Enter the words at these numbers:';
+    $('v-fields').innerHTML = idx.map((i) => `<label>Word #${i + 1}</label><input data-i="${i}" autocomplete="off" spellcheck="false">`).join('');
+    vcheck = () => idx.every((i) => $('v-fields').querySelector(`[data-i="${i}"]`).value.trim().toLowerCase() === src[i]);
+  } else {
+    $('v-text').textContent = 'Open the key file from the USB stick and enter its password — we make sure it opens.';
+    $('v-fields').innerHTML = `<label>.xkey file</label><input id="v-file" type="file" accept=".xkey,application/json"><label>File password</label><input id="v-fpw" type="password">`;
+    vcheck = async () => { const f = $('v-file').files[0]; if (!f) return false; const e = await X.unlockSecret(JSON.parse(await f.text()), $('v-fpw').value); return X.toHex(e) === X.toHex(st.entropy); };
+  }
+  msg('v-msg', '');
+  show('verify');
+};
+$('b-verify').onclick = async () => {
+  try {
+    if (await vcheck()) { msg('v-msg', 'All correct ✓', 'ok'); setTimeout(() => show('device'), 500); }
+    else msg('v-msg', 'It does not match. Check what you wrote down (word order, part number).', 'bad');
+  } catch (e) { msg('v-msg', e.message, 'bad'); }
+};
+$('b-vback').onclick = () => show('backup');
+
+// ── device password
+$('b-device').onclick = async () => {
+  const pw = $('d-pw').value;
+  if (pw.length < 8) return msg('d-msg', 'At least 8 characters.', 'bad');
+  msg('d-msg', 'Encrypting…');
+  const box = await X.lockSecret(st.entropy, pw, st.kp.address);
+  box.backups = [...st.done];
+  try { localStorage.setItem(STORE, JSON.stringify(box)); } catch { return msg('d-msg', 'The browser did not allow saving (a private window?). Choose «this session only».', 'bad'); }
+  st.device = true;
+  openAccount();
+};
+$('b-nodevice').onclick = () => { st.device = false; openAccount(); };
+
+// ── sign-in on the device
+$('b-unlock').onclick = async () => {
+  const s = saved();
+  try {
+    msg('u-msg', 'Opening…');
+    st.entropy = await X.unlockSecret(s, $('u-pw').value);
+    st.kp = await X.Keypair.fromEntropy(st.entropy);
+    st.done = new Set(s.backups ?? []); st.device = true;
+    $('u-pw').value = '';
+    openAccount();
+  } catch { msg('u-msg', 'Wrong password for this device.', 'bad'); }
+};
+$('u-pw').onkeydown = (e) => { if (e.key === 'Enter') $('b-unlock').click(); };
+$('b-other').onclick = () => show('start');
+$('b-have').onclick = () => { msg('r-msg', ''); show('restore'); };
+
+// ── recovery
+let rmode = 'words';
+$('r-tabs').querySelectorAll('button').forEach((b) => (b.onclick = () => {
+  rmode = b.dataset.t;
+  $('r-tabs').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('[data-r]').forEach((d) => (d.hidden = d.dataset.r !== rmode));
+  msg('r-msg', '');
+}));
+$('b-restore').onclick = async () => {
+  try {
+    msg('r-msg', 'Opening…');
+    let e, note = '';
+    if (rmode === 'words') { const r = X.fromWords($('r-words').value); e = r.bytes; if (r.fixed.length) note = ` (typo fixed: #${r.fixed[0].at} «${r.fixed[0].was}» → «${r.fixed[0].now}»)`; }
+    else if (rmode === 'parts') e = X.combineParts([$('r-p1').value, $('r-p2').value]);
+    else { const f = $('r-file').files[0]; if (!f) throw new Error('choose an .xkey file'); e = await X.unlockSecret(JSON.parse(await f.text()), $('r-fpw').value); }
+    st.entropy = e;
+    st.kp = await X.Keypair.fromEntropy(e);
+    st.done = new Set([rmode]);
+    msg('r-msg', `Account ${st.kp.address.slice(0, 14)}… opened${note}`, 'ok');
+    setTimeout(() => show('device'), 700);
+  } catch (err) { msg('r-msg', err.message, 'bad'); }
+};
+$('b-rback').onclick = () => show(saved() ? 'unlock' : 'start');
+
+// ── account
+function openAccount() {
+  $('a-addr').textContent = st.kp.address;
+  $('a-short').textContent = st.kp.address.slice(0, 10) + '…' + st.kp.address.slice(-6);
+  $('a-backups').textContent = st.done.size ? [...st.done].map(label).join(', ') : 'not confirmed';
+  $('a-device').textContent = st.device ? 'saved (encrypted with a password)' : 'not saved — this session only';
+  $('a-faucetrow').hidden = !st.cfg.dev;
+  show('acc');
+  refresh();
+  clearInterval(st.timer);
+  st.timer = setInterval(refresh, 4000);
+}
+let acc = null;
+async function refresh() {
+  try {
+    acc = await node(`/account/${st.kp.address}`);
+    const free = X.freeOf(acc).reduce((s, u) => s + X.count(u.ranges), 0);
+    const all = (acc.unspent ?? []).reduce((s, u) => s + X.count(u.ranges), 0);
+    $('a-bal').textContent = fmt(free);
+    $('a-pend').textContent = all > free ? `${fmt(all - free)} more waiting for a seal` : '';
+    $('a-nick').textContent = acc.nick ? '@' + acc.nick : 'no nick';
+    $('a-nickcard').hidden = Boolean(acc.nick);
+    nickCheck();
+  } catch (e) { $('a-pend').textContent = e.message; }
+}
+$('b-lock').onclick = () => { clearInterval(st.timer); st.kp = null; st.entropy = null; acc = null; saved() ? ($('u-addr').textContent = saved().address, show('unlock')) : show('start'); };
+$('b-copy').onclick = async () => { try { await navigator.clipboard.writeText(st.kp.address); $('b-copy').textContent = 'Copied ✓'; } catch { $('b-copy').textContent = 'Select and copy by hand'; } setTimeout(() => ($('b-copy').textContent = 'Copy'), 1500); };
+
+$('b-faucet').onclick = async () => {
+  $('b-faucet').disabled = true;
+  msg('a-fmsg', 'Sending…');
+  const r = await (await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address: st.kp.address }) })).json();
+  if (r.error) { msg('a-fmsg', r.error, 'bad'); return; }
+  for (let k = 0; k < 40; k++) { await new Promise((res) => setTimeout(res, 800)); const j = await (await fetch('/api/job/' + r.id)).json(); if (j.done) { msg('a-fmsg', j.code === 0 ? '2 XPC sent — they appear after a seal' : 'failed: ' + j.out.slice(-200), j.code === 0 ? 'ok' : 'bad'); break; } }
+  refresh();
+};
+
+// nick: checking «on the fly»
+let nickTimer = null, nickFree = false;
+$('n-name').oninput = () => { clearTimeout(nickTimer); nickTimer = setTimeout(nickCheck, 300); };
+async function nickCheck() {
+  const name = $('n-name').value.trim().replace(/^@/, '').toLowerCase();
+  nickFree = false;
+  $('b-nick').disabled = true;
+  if (!name) return msg('n-msg', '');
+  if (!X.NICK_RE.test(name)) return msg('n-msg', 'Only a–z, 0–9 and «_», up to 32 characters.', 'bad');
+  if (X.isReserved(name, st.cfg.reserved)) return msg('n-msg', `@${name} — taken.`, 'bad');
+  const r = await node(`/nick/${encodeURIComponent(name)}`).catch(() => null);
+  if (r && !r.notFound) return msg('n-msg', `@${name} — taken.`, 'bad');
+  const free = acc ? X.freeOf(acc).reduce((s, u) => s + X.count(u.ranges), 0) : 0;
+  const extra = X.nickExtra(name, st.cfg.nickWork ?? undefined);
+  const hint = extra ? ` A short nick — the device does more work (protection from bots), up to a few seconds.` : '';
+  if (free < 1000) return msg('n-msg', `@${name} — free. 1 XPC on the balance is needed.${hint}`, 'warn');
+  nickFree = true; $('b-nick').disabled = false;
+  msg('n-msg', `@${name} — free.${hint}`, 'ok');
+}
+$('n-name').onkeydown = (e) => { if (e.key === 'Enter' && !$('b-nick').disabled) $('b-nick').click(); };
+$('b-nick').onclick = async () => {
+  const name = $('n-name').value.trim().replace(/^@/, '').toLowerCase();
+  if (!nickFree) return;
+  $('b-nick').disabled = true; $('n-name').disabled = true;
+  const bar = $('n-bar'); bar.hidden = false;
+  try {
+    const fresh = await node(`/account/${st.kp.address}`);
+    const free = X.freeOf(fresh);
+    const bits = (await node('/work')).bits + X.nickExtra(name, st.cfg.nickWork ?? undefined);
+    const expect = 2 ** bits;
+    msg('n-msg', 'Signing and doing the work…');
+    const x = await X.buildX(st.kp, { net: st.cfg.net, work: bits, head: fresh.head, unspent: free }, st.cfg.feeAddress, X.pickUnits(free, 1000), {
+      nick: { op: 'claim', name }, onProgress: (n) => (bar.firstElementChild.style.width = Math.min(95, (100 * n) / expect) + '%'),
+    });
+    bar.firstElementChild.style.width = '100%';
+    const r = await node('/x', x);
+    if (r.status !== 'ok') throw new Error(r.error ?? r.status);
+    msg('n-msg', 'Request accepted. Waiting for a seal…');
+    for (let k = 0; k < 60; k++) {
+      await new Promise((res) => setTimeout(res, 800));
+      const s = (await node(`/x/${x.z}`)).state;
+      if (s === 'final') { msg('n-msg', `@${name} — yours ✓`, 'ok'); refresh(); break; }
+      if (s === 'rejected' || s === 'conflict') throw new Error('the network refused (was the nick just taken?)');
+    }
+  } catch (e) { msg('n-msg', e.message, 'bad'); }
+  bar.hidden = true; bar.firstElementChild.style.width = '0';
+  $('n-name').disabled = false; nickCheck();
+};
+
+// send
+$('b-send').onclick = async () => {
+  try {
+    const toRaw = $('t-to').value.trim();
+    const units = parseAmt($('t-amt').value);
+    if (units < 1) throw new Error('the amount must be above 0');
+    let to = toRaw;
+    if (!X.isAddress(toRaw)) {
+      const r = await node(`/nick/${encodeURIComponent(toRaw.replace(/^@/, '').toLowerCase())}`);
+      if (r.notFound) throw new Error(`there is no nick ${toRaw}`);
+      to = r.address;
+    }
+    if (to === st.kp.address) throw new Error('this is your own address');
+    $('b-send').disabled = true;
+    msg('t-msg', 'Signing…');
+    const fresh = await node(`/account/${st.kp.address}`);
+    const free = X.freeOf(fresh);
+    const ranges = X.pickUnits(free, units);
+    if (!ranges) throw new Error('not enough confirmed XPC');
+    const x = await X.buildX(st.kp, { net: st.cfg.net, work: (await node('/work')).bits, head: fresh.head, unspent: free }, to, ranges);
+    const r = await node('/x', x);
+    if (r.status !== 'ok') throw new Error(r.error ?? r.status);
+    msg('t-msg', `Sent ${fmt(units)} → ${toRaw.startsWith('x') ? toRaw.slice(0, 10) + '…' : '@' + toRaw.replace(/^@/, '')}`, 'ok');
+    $('t-amt').value = '';
+    setTimeout(refresh, 1500);
+  } catch (e) { msg('t-msg', e.message, 'bad'); }
+  $('b-send').disabled = false;
+};
+
+boot().catch((e) => { document.querySelector('main').innerHTML = `<p class="msg bad">Could not start: ${e.message}</p>`; });
+</script>
+</body>
+</html>

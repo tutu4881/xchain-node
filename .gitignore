@@ -1,0 +1,7 @@
+# chain state, wallets and keys never go to git
+data/
+data-*/
+keystore/
+node_modules/
+*.log
+lattice.json
