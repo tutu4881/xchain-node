@@ -109,6 +109,17 @@ year 1: 4,000,000 XPC; each next year 20 % less (20,000,000 XPC in total, ever)
 split: your commission goes to you; the rest goes to everyone staked on you, by share
 ```
 
+Rewards arrive with every seal as ordinary, spendable XPC: there is nothing to claim. The stakers' part goes to the
+accounts that staked. Your commission goes to the address of the validator key itself (`data/validators/node1.json`;
+the validators list shows it under the key's file name). To stake the commission, or move it to your normal account:
+
+```sh
+docker exec xchain node cli.mjs stake node1 node1 500     # lock 500 XPC of commission on this validator
+docker exec xchain node cli.mjs send node1 @yournick 500   # or send it to your account
+```
+
+New stake counts from the next epoch.
+
 | Situation | Consequence |
 |---|---|
 | Missing more than 10 % of your turns in an epoch | no rewards, and you sit out the next epoch. Stake is not taken. |

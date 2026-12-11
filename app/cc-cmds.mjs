@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { formatXPC, parseXPC, makeInvoice, parseInvoice, makeSecret, makeSwapSecret, sha256Hex } from '../sdk/xchain.mjs';
 import { addressOf } from '../sdk/xcrypto.mjs';
+import { parseRequest, requestProblem, describeNeeds, checkNeeds, deliverProof } from '../sdk/login.mjs';
 
 export const HELP2 = [
   ['', 'STAKE & VALIDATORS'],
@@ -50,10 +51,12 @@ export const HELP2 = [
   ['profile [who] | profile set [--name "…"] [--bio "…"] [--commission 10]', 'public profile'],
   ['invoice new <xpc> [--memo "…"] [--label "…"] [--expires 1h] | invoice pay <link>', 'payment links (signed)'],
   ['rand commit [--note "…"] | rand reveal <id> <secret> | rand show <id>', 'provably fair random numbers'],
+  ['', 'SIGN IN WITH XCHAIN'],
+  ['login <code or link>', 'sign in to a site with this account (the site shows the code)'],
   ['', 'EXPLORER'],
   ['account <who> | tx <id> | seal <n> | recent | stats | watch [seconds]', 'look at anything on the chain'],
 ];
-export const CMDS2 = ['validators', 'stake', 'unstake', 'gov', 'deal', 'htlc', 'vault', 'sub', 'later', 'offer', 'launch', 'pad', 'guard', 'recover', 'profile', 'invoice', 'rand', 'account', 'tx', 'seal', 'recent', 'stats', 'watch'];
+export const CMDS2 = ['validators', 'stake', 'unstake', 'gov', 'deal', 'htlc', 'vault', 'sub', 'later', 'offer', 'launch', 'pad', 'guard', 'recover', 'profile', 'invoice', 'rand', 'login', 'account', 'tx', 'seal', 'recent', 'stats', 'watch'];
 export const SUB2 = {
   stake: ['list'], gov: ['list', 'show', 'params', 'propose', 'vote'], deal: ['open', 'ship', 'dispute', 'release', 'refund', 'claim', 'list', 'show'],
   htlc: ['lock', 'unlock', 'show', 'list', 'hash'], vault: ['new', 'deposit', 'spend', 'approve', 'revoke', 'list', 'show'], sub: ['new', 'collect', 'cancel', 'list', 'show'], later: ['list', 'recall'],
@@ -219,7 +222,7 @@ export function extraCommands(c) {
       const v = await ch.lockInfo(await vid());
       return show(v, () => {
         kv([['vault', v.name], ['balance', `${xpc(v.balance)} XPC (paid out ${xpc(v.paid)})`], ['rule', `${v.threshold} of ${v.members.length} approvals`], ['members', v.memberNames.join(', ')], ['id', v.id]]);
-        for (const p of v.spends ?? []) out(`  ${pad((p.expired ? 'EXPIRED' : p.status).toUpperCase(), 8)} ${padL(xpc(p.amount), 12)} XPC → ${pad(p.toName ?? shortA(p.to), 18)} ${p.approvals.length}/${v.threshold} ✍ ${p.approvalNames.join(', ')}${p.memo ? K.soft(` · ${p.memo}`) : ''}  ${p.id.slice(0, 12)}`);
+        for (const p of v.spends ?? []) out(`  ${pad((p.expired ? 'EXPIRED' : p.status).toUpperCase(), 8)} ${padL(xpc(p.amount), 12)} XPC → ${pad(p.toName ?? shortA(p.to), 18)} ${p.approvals.length}/${v.threshold} ${p.approvalNames.join(', ')}${p.memo ? K.soft(` · ${p.memo}`) : ''}  ${p.id.slice(0, 12)}`);
       });
     }
     if (sub === 'new') {
@@ -345,7 +348,7 @@ export function extraCommands(c) {
         if (!g.guard) out(K.soft('  no protection'));
         else kv([['guardians', g.guard.guardians.map((x) => x.name).join(', ') || '—'], ['recovery needs', String(g.guard.threshold)], ['daily limit', g.guard.limit === null ? 'none' : `${xpc(g.guard.limit)} XPC · sent today ${xpc(g.sentToday)}`]]);
         if (g.pending) out(K.yellow(`  a change waits until ${day(g.pending.at)}: guardians ${g.pending.guardians.map((x) => x.name).join(', ') || '—'}, limit ${g.pending.limit === null ? 'none' : xpc(g.pending.limit)}`));
-        if (g.recovery) out(K.yellow(`  ⚠ guardians (${g.recovery.by.join(', ')}) ask to move everything to ${g.recovery.toName} at ${day(g.recovery.at)} — if this is not you: recover cancel`));
+        if (g.recovery) out(K.yellow(`  guardians (${g.recovery.by.join(', ')}) ask to move everything to ${g.recovery.toName} at ${day(g.recovery.at)} — if this is not you: recover cancel`));
         if (g.guarding?.length) out(K.soft(`  you guard: ${g.guarding.map((x) => x.name).join(', ')}`));
       });
     }
@@ -398,6 +401,34 @@ export function extraCommands(c) {
       return done('pay the invoice', (p) => c.chain().payInvoice(c.acct(), inv, { onProgress: p }));
     }
     throw new Error('invoice new | pay');
+  }
+
+  async function loginCmd(rest, o) {
+    const req = parseRequest(need(rest.join(' '), '<code or link from the site>'));
+    const problem = requestProblem(req);
+    if (problem) throw new Error(problem);
+    const a = c.acct();
+    const needs = describeNeeds(req.need);
+    let have = null;
+    if (needs.length) have = await checkNeeds(a.address, req.need, { node: (p) => c.chain().account(a.address).then((x) => x.raw) }).catch(() => null);
+    if (!c.json()) {
+      out('');
+      kv([
+        ['site', K.b(req.domain)],
+        req.statement && ['says', req.statement],
+        ['account', a.address],
+        needs.length && ['asks for', needs.join(', ') + (have ? (have.ok ? K.green('  · you have it') : K.yellow(`  · missing: ${have.missing.join(', ')}`)) : '')],
+        ['reply to', req.callback ? new URL(req.callback).host + new URL(req.callback).pathname : K.soft('none: the proof is printed for you to paste')],
+        ['valid for', c.fmtDur(Math.max(0, req.expiresAt - Date.now()))],
+      ]);
+      out(K.soft(`  The site learns your address${have?.nick ? ' and @' + have.nick : ''}. Nothing is sent from your account and nothing is spent.`));
+      out(K.soft(`  Sign in only if you are on ${req.domain} yourself right now.`));
+    }
+    if (!o.yes && !(c.yesNo && await c.yesNo(`Sign in to ${req.domain}?`))) { out('  not signed'); return; }
+    const proof = await a.signLogin(req);
+    if (!req.callback || o.print) return out(c.json() ? JSON.stringify(proof) : `  proof (paste it on the site):\n${JSON.stringify(proof)}`);
+    await c.work(`send to ${req.domain}`, () => deliverProof(req, proof));
+    if (c.json()) out(JSON.stringify({ ok: true, domain: req.domain })); else out(`  ${K.green('✓')} signed in to ${req.domain}: go back to the site`);
   }
 
   async function randCmds(rest, o) {
@@ -465,6 +496,7 @@ export function extraCommands(c) {
         case 'profile': await profileCmds(rest, o); return true;
         case 'invoice': await invoiceCmds(rest, o); return true;
         case 'rand': await randCmds(rest, o); return true;
+        case 'login': await loginCmd(rest, o); return true;
         case 'account': case 'tx': case 'seal': case 'recent': case 'stats': case 'watch': await explorer(cmd, rest, o); return true;
         default: return false;
       }

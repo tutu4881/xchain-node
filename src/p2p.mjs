@@ -98,7 +98,7 @@ export class P2P extends EventEmitter {
 
   start() {
     this.server = net.createServer((sock) => this.#attach(sock, null));
-    this.server.on('error', (e) => this.emit('log', `⚠ TCP server: ${e.message}`));
+    this.server.on('error', (e) => this.emit('log', `TCP server: ${e.message}`));
     this.server.listen(this.port, this.host);
     this.timer = setInterval(() => this.#maintain(), 2000);
     this.#maintain();
@@ -327,7 +327,7 @@ export class P2P extends EventEmitter {
       this.peers.delete(peer.id);
       if (!peer.replaced) this.emit('peer:down', peer, why);
     } else if (why && !peer.duplicate) {
-      this.emit('log', `⚠ connection refused: ${why}`);
+      this.emit('log', `connection refused: ${why}`);
     }
   }
 }

@@ -168,15 +168,15 @@ function printBalance(who, acc) {
   console.log(`${C.cyan}${who}${C.reset}  ${acc.address}`);
   console.log(`  ${C.green}✓ confirmed${C.reset} (sealed): ${xpc(cnt(confirmed))}`);
   for (const u of locked) {
-    console.log(`  🔒 staked on ${validatorLabel(u.lock)}: ${xpc(cnt(u.ranges))}${u.final ? '' : ` ${C.yellow}(not sealed yet)${C.reset}`}`);
+    console.log(`  staked on ${validatorLabel(u.lock)}: ${xpc(cnt(u.ranges))}${u.final ? '' : ` ${C.yellow}(not sealed yet)${C.reset}`}`);
   }
   for (const u of maturing) {
     console.log(`  ⌛ unbonding: ${xpc(cnt(u.ranges))} — can move in ${fmtDuration(Math.ceil(u.maturesIn / 1000) * 1000)}`);
   }
-  if (acc.rewarded) console.log(`  🎁 earned in rewards, all time: ${xpc(acc.rewarded)}`);
+  if (acc.rewarded) console.log(`  earned in rewards, all time: ${xpc(acc.rewarded)}`);
   for (const u of incoming) {
     const why = u.left > 0 ? `the sender can still undo it — ${Math.ceil(u.left / 1000)} s` : 'window passed, waiting for a seal';
-    console.log(`  ${C.yellow}⏳ pending${C.reset}: ${xpc(cnt(u.ranges))} from ${u.from} — ${why}`);
+    console.log(`  ${C.yellow}pending${C.reset}: ${xpc(cnt(u.ranges))} from ${u.from} — ${why}`);
   }
   for (const o of acc.outgoing ?? []) {
     console.log(`  ${C.dim}↗ outgoing, not sealed: ${o.text}${o.cancellable ? ` — can be undone for ${Math.ceil(o.left / 1000)} s` : ''}${C.reset}`);
@@ -316,13 +316,13 @@ ${C.green}xchain · wallet${C.reset}
       throw new Error(e.message + (pendingHas && !flags['allow-pending'] ? ' (among confirmed XPC; «pending» only with --allow-pending)' : ''));
     }
     if (flags['ask-co'] !== undefined) {
-      console.log(`${C.yellow}✍ you signed the transfer but it is not sent.${C.reset} Give this line to your guardian to sign and send:\n  node wallet.mjs cosign <guardian> ${toText(x)}`);
+      console.log(`${C.yellow}you signed the transfer but it is not sent.${C.reset} Give this line to your guardian to sign and send:\n  node wallet.mjs cosign <guardian> ${toText(x)}`);
       return;
     }
     let r = await api(n, '/x', x);
     if (r.need) {
       // The network just became busy — compute again with the work the node asks for.
-      console.log(`${C.yellow}🏋 the network is busy: computing ${r.need} bits${C.reset}`);
+      console.log(`${C.yellow}the network is busy: computing ${r.need} bits${C.reset}`);
       x = buildX(kp, { net: cfg.genesis.z, work: r.need, head: acc.head, unspent }, toAddr, wanted, { hold: holdMs });
       r = await api(n, '/x', x);
     }
@@ -344,7 +344,7 @@ ${C.green}xchain · wallet${C.reset}
     const x = buildX(kp, { net: cfg.genesis.z, work: await workNow(n), head: acc.head, unspent: acc.unspent.filter((u) => u.final) }, kp.address, ranges, { lock: pub, source: 'any' });
     const r = await api(n, '/x', x);
     if (r.status !== 'ok') throw new Error(`${r.status}: ${r.error ?? ''}`);
-    console.log(`${C.green}🔒 staked${C.reset} ${xpc(ranges.reduce((s, [a, b]) => s + b - a + 1, 0))} on ${validator} — weight changes from the next epoch (an epoch is ${fmtDuration(cfg.rules.epochMs)})`);
+    console.log(`${C.green}staked${C.reset} ${xpc(ranges.reduce((s, [a, b]) => s + b - a + 1, 0))} on ${validator} — weight changes from the next epoch (an epoch is ${fmtDuration(cfg.rules.epochMs)})`);
     console.log(`  ${C.dim}staked XPC cannot be sent; to get it back: node wallet.mjs unstake ${name} ${tokens}${C.reset}`);
   },
 
@@ -359,7 +359,7 @@ ${C.green}xchain · wallet${C.reset}
     const x = buildX(kp, { net: cfg.genesis.z, work: await workNow(n), head: acc.head, unspent: acc.unspent }, kp.address, ranges, { source: 'locked' });
     const r = await api(n, '/x', x);
     if (r.status !== 'ok') throw new Error(`${r.status}: ${r.error ?? ''}`);
-    console.log(`${C.green}🔓 unstaked${C.reset} ${xpc(ranges.reduce((s, [a, b]) => s + b - a + 1, 0))} — it can move ${fmtDuration(cfg.rules.unbondMs)} after the seal`);
+    console.log(`${C.green}unstaked${C.reset} ${xpc(ranges.reduce((s, [a, b]) => s + b - a + 1, 0))} — it can move ${fmtDuration(cfg.rules.unbondMs)} after the seal`);
   },
 
   async profile() {
@@ -375,7 +375,7 @@ ${C.green}xchain · wallet${C.reset}
     const p = makeProfile(kp, { net: cfg.genesis.z, n: (last?.n ?? 0) + 1, name: flags.name ?? last?.name ?? '', bio: flags.bio ?? last?.bio ?? '', commission }, cfg.work);
     const r = await api(n, '/x', p);
     if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-    console.log(`${C.green}🪪 profile${C.reset}: «${p.name}» — takes effect once sealed`);
+    console.log(`${C.green}profile${C.reset}: «${p.name}» — takes effect once sealed`);
     console.log(`  ${C.dim}everything in a profile is public and stays in the chain's history forever${C.reset}`);
   },
 
@@ -393,7 +393,7 @@ ${C.green}xchain · wallet${C.reset}
       const { x, work, ms } = buildClaim(kp, cfg, acc, nick, await workNow(n));
       const r = await api(n, '/x', x);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      console.log(`${C.green}🏷 claiming @${x.nick.name}${C.reset} — ${xpc(cfg.rules.nickFee)} to the network wallet · work ${work} bits, ${(ms / 1000).toFixed(1)} s`);
+      console.log(`${C.green}claiming @${x.nick.name}${C.reset} — ${xpc(cfg.rules.nickFee)} to the network wallet · work ${work} bits, ${(ms / 1000).toFixed(1)} s`);
       return;
     }
     if (sub === 'offer') {
@@ -402,7 +402,7 @@ ${C.green}xchain · wallet${C.reset}
       const buyer = flags.to ? (flags.to.startsWith('@') ? (await api(n, `/nick/${encodeURIComponent(normalizeNick(flags.to))}`)).address : resolveAddress(flags.to)) : null;
       const ver = (await api(n, `/nick/${normalizeNick(nick)}`)).ver;
       const offer = makeOffer(kp, { net: cfg.genesis.z, ver, name: nick, price, give: flags.give ?? null, buyer, expires: Date.now() + Math.min(cfg.rules.offerMaxMs, Math.round(86_400_000 * Number(flags.days ?? 14))) });
-      console.log(`${C.green}📜 offer signed${C.reset}: @${offer.name} for ${xpc(price)} (the network takes ${cfg.rules.nickSalePermille / 10}%)${offer.give ? ` + @${offer.give}` : ''}. Give the buyer this line:\n${offerToText(offer)}`);
+      console.log(`${C.green}offer signed${C.reset}: @${offer.name} for ${xpc(price)} (the network takes ${cfg.rules.nickSalePermille / 10}%)${offer.give ? ` + @${offer.give}` : ''}. Give the buyer this line:\n${offerToText(offer)}`);
       return;
     }
     if (sub === 'buy') {
@@ -412,7 +412,7 @@ ${C.green}xchain · wallet${C.reset}
       const { x } = buildBuy(kp, cfg, acc, offer, await workNow(n));
       const r = await api(n, '/x', x);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      console.log(`${C.green}🏷 buying @${offer.name} for ${xpc(offer.price)}${C.reset} — the nick and XPC move together once sealed`);
+      console.log(`${C.green}buying @${offer.name} for ${xpc(offer.price)}${C.reset} — the nick and XPC move together once sealed`);
       return;
     }
     throw new Error(`unknown action: ${sub} (claim | offer | buy)`);
@@ -427,9 +427,9 @@ ${C.green}xchain · wallet${C.reset}
     if (sub === 'show') {
       const g = await api(n, `/guard/${resolveAddress(name)}`);
       if (!g.guard) console.log(`  ${C.dim}no protection set${C.reset}`);
-      else console.log(`  🛡 guardians: ${g.guard.guardians.map((x) => nameOf(x.address)).join(', ') || '—'} · ${g.guard.threshold} to recover · limit ${g.guard.limit === null ? 'none' : xpc(g.guard.limit) + '/day'} · sent today ${xpc(g.sentToday)}`);
-      if (g.pending) console.log(`  ${C.yellow}⏳ a delayed change without a guardian's signature takes effect ${new Date(g.pending.at).toLocaleString('en-GB')}. If it was not you, your key is stolen: ask a guardian to sign the protection back.${C.reset}`);
-      if (g.recovery) console.log(`  ${C.yellow}🛟 guardians ask to move everything to ${g.recovery.toName} (${new Date(g.recovery.at).toLocaleString('en-GB')}). If you did not lose access: node wallet.mjs recover cancel ${name}${C.reset}`);
+      else console.log(`  guardians: ${g.guard.guardians.map((x) => nameOf(x.address)).join(', ') || '—'} · ${g.guard.threshold} to recover · limit ${g.guard.limit === null ? 'none' : xpc(g.guard.limit) + '/day'} · sent today ${xpc(g.sentToday)}`);
+      if (g.pending) console.log(`  ${C.yellow}a delayed change without a guardian's signature takes effect ${new Date(g.pending.at).toLocaleString('en-GB')}. If it was not you, your key is stolen: ask a guardian to sign the protection back.${C.reset}`);
+      if (g.recovery) console.log(`  ${C.yellow}guardians ask to move everything to ${g.recovery.toName} (${new Date(g.recovery.at).toLocaleString('en-GB')}). If you did not lose access: node wallet.mjs recover cancel ${name}${C.reset}`);
       if (g.guarding.length) console.log(`  ${C.dim}you are a guardian for: ${g.guarding.map((x) => x.name).join(', ')}${C.reset}`);
       return;
     }
@@ -441,13 +441,13 @@ ${C.green}xchain · wallet${C.reset}
     const limit = flags.limit !== undefined ? parseXpc(flags.limit) : null;
     const g = makeGuard(kp, { net: cfg.genesis.z, n: Math.max(cur.guard?.n ?? 0, cur.pending?.n ?? 0) + 1, guardians, threshold, limit }, cfg.work);
     if (flags['ask-co'] !== undefined) {
-      console.log(`${C.yellow}✍ you signed the protection change.${C.reset} For it to apply at once, give this line to a guardian:\n  node wallet.mjs cosign <guardian> ${toText(g)}`);
+      console.log(`${C.yellow}you signed the protection change.${C.reset} For it to apply at once, give this line to a guardian:\n  node wallet.mjs cosign <guardian> ${toText(g)}`);
       return;
     }
     const r = await api(n, '/x', g);
     if (r.status !== 'ok') throw new Error(r.error ?? r.status);
     const later = cur.guard && cur.guard.guardians.length;
-    console.log(`${C.green}🛡 protection updated${C.reset}${later ? ` — ${C.yellow}protection already existed and no guardian signed, so the change applies in ${fmtDuration(cfg.rules.guardDelayMs)}${C.reset} (with a guardian's signature at once: --ask-co)` : ' — takes effect once sealed'}`);
+    console.log(`${C.green}protection updated${C.reset}${later ? ` — ${C.yellow}protection already existed and no guardian signed, so the change applies in ${fmtDuration(cfg.rules.guardDelayMs)}${C.reset} (with a guardian's signature at once: --ask-co)` : ' — takes effect once sealed'}`);
   },
 
   // A guardian adds the second signature to a transfer or a protection change — and sends it to the network.
@@ -465,7 +465,7 @@ ${C.green}xchain · wallet${C.reset}
     const { kp } = await unlock(name);
     const r = await api(n, '/x', { ...o, co: cosign(kp, kind, o.z) });
     if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-    console.log(`${C.green}✍ signed and sent${C.reset}`);
+    console.log(`${C.green}signed and sent${C.reset}`);
   },
 
   // Recovery: guardians add signatures in turn (recover sign), the owner can cancel (recover cancel).
@@ -484,12 +484,12 @@ ${C.green}xchain · wallet${C.reset}
       const g = await api(n, `/guard/${r.account}`);
       const need = g.guard?.threshold ?? 0;
       if (r.sigs.length < need) {
-        console.log(`${C.yellow}🛟 signed (${r.sigs.length} of ${need}).${C.reset} Pass it to the next guardian:\n  node wallet.mjs recover sign <guardian> ${toText(r)}`);
+        console.log(`${C.yellow}signed (${r.sigs.length} of ${need}).${C.reset} Pass it to the next guardian:\n  node wallet.mjs recover sign <guardian> ${toText(r)}`);
         return;
       }
       const res = await api(n, '/x', r);
       if (res.status !== 'ok') throw new Error(res.error ?? res.status);
-      console.log(`${C.green}🛟 request sent${C.reset}: everything from ${nameOf(r.account)} moves to ${nameOf(r.to)} ${fmtDuration(cfg.rules.recoverDelayMs)} after the seal unless the owner cancels`);
+      console.log(`${C.green}request sent${C.reset}: everything from ${nameOf(r.account)} moves to ${nameOf(r.to)} ${fmtDuration(cfg.rules.recoverDelayMs)} after the seal unless the owner cancels`);
       return;
     }
     if (sub === 'cancel') {
@@ -498,7 +498,7 @@ ${C.green}xchain · wallet${C.reset}
       if (!g.recovery) throw new Error('there is no recovery request');
       const res = await api(n, '/x', makeRCancel(kp, { net: cfg.genesis.z, target: g.recovery.z }, cfg.work));
       if (res.status !== 'ok') throw new Error(res.error ?? res.status);
-      console.log(`${C.green}✋ recovery request cancelled${C.reset}`);
+      console.log(`${C.green}recovery request cancelled${C.reset}`);
       return;
     }
     throw new Error('recover start | recover sign | recover cancel');
@@ -532,14 +532,14 @@ ${C.green}xchain · wallet${C.reset}
       const p = makeProposal(kp, { net: cfg.genesis.z, title: flags.title ?? '', changes, version: flags.version ? Number(flags.version) : null }, await workNow(n));
       const r = await api(n, '/x', p);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      return console.log(`${C.green}🗳 proposal sent${C.reset}: ${p.z.slice(0, 8)}`);
+      return console.log(`${C.green}proposal sent${C.reset}: ${p.z.slice(0, 8)}`);
     }
     if (sub === 'vote') {
       const p = g.proposals.find((x) => x.z.startsWith(zp ?? '-'));
       if (!p) throw new Error('no such proposal (node wallet.mjs gov list)');
       const r = await api(n, '/x', makeBallot(kp, { net: cfg.genesis.z, proposal: p.z, choice }, await workNow(n)));
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      return console.log(`${C.green}🗳 vote accepted${C.reset} — you can change it until voting ends`);
+      return console.log(`${C.green}vote accepted${C.reset} — you can change it until voting ends`);
     }
     throw new Error('gov list | gov propose | gov vote');
   },

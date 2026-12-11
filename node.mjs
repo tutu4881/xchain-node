@@ -16,7 +16,7 @@ import { fmt, count } from './src/ranges.mjs';
 import { senderOf, outputsOf } from './src/x.mjs';
 import { PROTOCOL_VERSION, TICKER, UNIT } from './src/params.mjs';
 import { addressOf as addressOfPub } from './src/crypto.mjs';
-import { startUpdater, confirmWhenHealthy } from './src/update.mjs';
+import { startUpdater, confirmWhenHealthy, walletDir, WALLET_FILES } from './src/update.mjs';
 import { currentBuild } from './src/release.mjs';
 import { ROOT, DATA, MAX_NODES, tcpPort, loadConfig, listWallets, allNames, resolveAddress, makeNameOf, loadValidatorKey, listValidatorKeys, loadWallet } from './src/common.mjs';
 import { buildX } from './src/lattice.mjs';
@@ -218,6 +218,17 @@ const server = http.createServer(async (req, res) => {
   try {
     if (route === 'GET /') return send(200, readFileSync(join(ROOT, 'net.html'), 'utf8'), 'text/html; charset=utf-8');
     if (route === 'GET /status') return send(200, status());
+    // The console wallet and its installers, from the newest signed release this node keeps (src/update.mjs):
+    //   irm https://<node>/x | iex  ·  curl -fsSL https://<node>/x.sh | sh  ·  GET /wallet/xchain.mjs, /wallet/xchain-cli.json
+    // The files are signed by the release key; the installers check that, so serving them needs no trust in this node.
+    {
+      const w = route === 'GET /x' ? 'x.ps1' : route === 'GET /x.sh' ? 'x.sh' : req.method === 'GET' && url.pathname.startsWith('/wallet/') ? url.pathname.slice(8) : null;
+      if (w !== null) {
+        const dir = WALLET_FILES.includes(w) ? walletDir(DATA, ROOT) : null;
+        if (!dir) return send(404, { error: WALLET_FILES.includes(w) ? 'this node keeps no wallet release yet' : 'no such file' });
+        return send(200, readFileSync(join(dir, w), 'utf8'), w.endsWith('.json') ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8');
+      }
+    }
     if (route === 'GET /lattice.svg') {
       const rejected = new Set([...node.dead].filter(([, w]) => w === 'rejected').map(([id]) => id));
       return send(200, renderSVG(node.lattice, nameOf, { final: node.final.xs, rejected }), 'image/svg+xml; charset=utf-8');
@@ -547,7 +558,7 @@ const server = http.createServer(async (req, res) => {
 
 server.on('error', (e) => { console.error(`HTTP :${LISTEN_PORT} — ${e.message}`); process.exit(1); });
 server.listen(LISTEN_PORT, PUBLIC ? '0.0.0.0' : '127.0.0.1', () => {
-  if (PUBLIC) console.log(`🌐 public node on :${LISTEN_PORT}`);
+  if (PUBLIC) console.log(`public node on :${LISTEN_PORT}`);
   node.start();
   // Signed releases: every node fetches and passes them on to its peers (src/update.mjs);
   // only an installed package (it has build.json) installs them — a source checkout is never overwritten.

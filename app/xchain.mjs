@@ -14,8 +14,9 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emitKeypressEvents, createInterface } from 'node:readline';
+import { execFileSync } from 'node:child_process';
 import { Account, XChain, formatXPC, parseXPC, UNIT, isAddress } from '../sdk/xchain.mjs';
-import { verifySig, canon, hash, Keypair, randomBytes } from '../sdk/xcrypto.mjs';
+import { verifySig, canon, hash, Keypair, randomBytes, wordlist } from '../sdk/xcrypto.mjs';
 import { createHash } from 'node:crypto';
 import { commandCenter, menuScreen } from './cc-ui.mjs';
 import { LOGO_ART, paintRow } from './cc-intro.mjs';
@@ -134,7 +135,7 @@ function box(rows, { title = '', tag = '', hint = '', w = W() } = {}) {
 }
 const cut2 = (s, n) => (vlen(s) <= n ? s : cut(strip(s), n));
 const LOGO = () => LOGO_ART.map((l) => (tty ? paintRow(l) + '[0m' : l));
-const TAG = ['', K.soft(`wallet · v${VERSION}`), '', K.soft('post-quantum ledger'), K.soft('ML-DSA-87 + Ed25519'), K.soft('no website needed')];
+const TAG = ['', K.soft(`wallet · v${VERSION}`), '', K.soft('signatures'), K.soft('ML-DSA-87 + Ed25519')];
 const bar = (part, whole, n = 28) => { const k = whole > 0 ? Math.round((part / whole) * n) : 0; return K.b('█'.repeat(k)) + G3('█'.repeat(Math.max(0, n - k))); };
 
 // ───────────── input ─────────────
@@ -166,19 +167,83 @@ async function menu(render, items, { start = 0, hotkeys = {} } = {}) {
 }
 
 // One line of text. hidden: shows • for each character.
-function ask(q, { hidden = false, def = '' } = {}) {
+// One input line. It never wraps: past the terminal width only the tail is shown, so a redraw always
+// clears the whole line. words: N — a recovery-word prompt: the words are not shown (a count and the
+// word being typed instead), and Enter (also a line break inside a paste) only submits once N words are
+// in; before that it counts as a space.
+// The system clipboard as text ('' when it cannot be read). Ctrl+V reaches a raw-mode terminal as a key on
+// some Windows consoles instead of as pasted text, so ask() reads the clipboard itself.
+function clipboard() {
+  const tries = process.platform === 'win32' ? [['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Raw']]]
+    : process.platform === 'darwin' ? [['pbpaste', []]] : [['wl-paste', ['-n']], ['xclip', ['-o', '-selection', 'clipboard']], ['xsel', ['-ob']]];
+  for (const [cmd, args] of tries) { try { return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }); } catch { /* next */ } }
+  return '';
+}
+function clearClipboard() {
+  const tries = process.platform === 'win32' ? [['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $null']]]
+    : process.platform === 'darwin' ? [['pbcopy', [], '']] : [['wl-copy', ['--clear']], ['xclip', ['-selection', 'clipboard', '/dev/null']]];
+  for (const [cmd, args] of tries) { try { execFileSync(cmd, args, { input: '', stdio: ['pipe', 'ignore', 'ignore'], timeout: 5000 }); return true; } catch { /* next */ } }
+  return false;
+}
+// Recovery words in any pasted text: every xchain word is 5 letters, consonant-vowel-consonant-vowel-consonant,
+// so numbering ("1.", "12)"), headings and other text around them drop out. Tokens of another shape are kept
+// only when nothing word-shaped is there at all (then the decoder reports them). Word-shaped tokens that are not
+// in the list are kept too (a typo the decoder can fix), unless exactly 24 list words are there.
+const WORD_SHAPE = /^[bdfgklmnprstvz][aeiou][bdfgklmnprstvz][aeiou][bdfgklmnprstvz]$/;
+let WORDSET = null;
+const pickWords = (text) => {
+  WORDSET ??= new Set(wordlist());
+  const t = String(text).toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const shaped = t.filter((x) => WORD_SHAPE.test(x)), real = t.filter((x) => WORDSET.has(x));
+  if (shaped.length > 24 && real.length === 24) return real; // a stray English word of the same shape ("paper")
+  if (real.length === 48 && real.slice(0, 24).join(' ') === real.slice(24).join(' ')) return real.slice(0, 24); // pasted twice
+  return shaped.length ? shaped : t;
+};
+function ask(q, { hidden = false, def = '', words = 0 } = {}) {
   return new Promise((res) => {
     keys(); setRaw(true); process.stdin.resume();
-    let buf = '';
-    const show = () => process.stdout.write(`\r\x1b[2K  ${K.acc('›')} ${q} ${hidden ? K.soft('•'.repeat(buf.length)) : buf}${!buf && def ? K.soft(def) : ''}`);
+    let buf = '', wiped = false, timer = null;
+    const nWords = () => (words ? pickWords(buf).length : buf.trim().split(/\s+/).filter(Boolean).length);
+    const view = () => {
+      if (hidden) return K.soft('•'.repeat(buf.length));
+      if (words) {
+        const last = /\s$/.test(buf) ? '' : buf.trim().split(/\s+/).pop() || '';
+        return `${K.soft(`[${nWords()}/${words}]`)} ${'•'.repeat(last.length)}`;
+      }
+      return buf;
+    };
+    const show = () => {
+      const lead = `  › ${q} `;
+      const room = Math.max(10, (process.stdout.columns || 80) - lead.length - 2);
+      let v = view();
+      const plain = v.replace(/\x1b\[[0-9;]*m/g, '');
+      if (plain.length > room) v = '…' + plain.slice(plain.length - room + 1);
+      process.stdout.write(`\r\x1b[2K  ${K.acc('›')} ${q} ${v}${!buf && def ? K.soft(def) : ''}`);
+    };
     show();
-    const on = (s, k) => {
+    const done = (v) => { clearTimeout(timer); process.stdin.off('keypress', on); out(); if (wiped) out(`  ${K.soft('the clipboard was cleared so the words do not stay in it')}`); res(v); };
+    const on = (str, k) => {
       if (k?.ctrl && k.name === 'c') { setRaw(false); out(); process.exit(0); }
-      if (k?.name === 'return') { process.stdin.off('keypress', on); out(); res(buf || def); return; }
-      if (k?.name === 'escape') { process.stdin.off('keypress', on); out(); res(null); return; }
+      if (k?.name === 'escape') return done(null);
+      if (k?.name === 'return' || k?.name === 'enter') {
+        if (words && buf.trim() && nWords() < words) { if (!/\s$/.test(buf)) buf += ' '; show(); return; }
+        return done(words ? pickWords(buf).join(' ') : buf || def);
+      }
+      if (k?.ctrl && k.name === 'v') {
+        const t = clipboard();
+        if (t) {
+          buf = words ? pickWords(`${buf} ${t}`).join(' ') + ' ' : buf + t.replace(/[\r\n]+/g, ' ').trim();
+          if (words && clearClipboard()) wiped = true;
+          if (words && nWords() === words) { show(); return done(buf); }
+        }
+        show(); return;
+      }
+      if (k?.ctrl && k.name === 'u') { buf = ''; show(); return; }
       if (k?.name === 'backspace') buf = buf.slice(0, -1);
-      else if (s && !k?.ctrl && !k?.meta && s.length >= 1 && s >= ' ') buf += s;
+      else if (str && !k?.ctrl && !k?.meta && str >= ' ') buf += words ? str.replace(/[\r\n\t]+/g, ' ') : str;
       show();
+      clearTimeout(timer);
+      if (words) { WORDSET ??= new Set(wordlist()); const w = pickWords(buf); if (w.length === words && w.every((x) => WORDSET.has(x))) timer = setTimeout(() => done(w.join(' ')), 300); }
     };
     process.stdin.on('keypress', on);
   });
@@ -339,10 +404,10 @@ async function openWallet() {
     const v = await menuScreen({
       title: 'WALLETS', version: VERSION, menuTitle: 'START', items, every: 15_000, tick: look,
       keys: [['↑↓', 'MOVE'], ['1-9', 'JUMP'], ['⏎', 'CHOOSE'], ['Q', 'QUIT']],
-      side: () => [[[`wallet · v${VERSION}`, 't3']], [], [['post-quantum ledger', 't2']], [['ML-DSA-87 + Ed25519', 't3']], [['no website needed', 't3']]],
+      side: () => [[[`wallet · v${VERSION}`, 't3']], [], [['signatures', 't3']], [['ML-DSA-87 + Ed25519', 't3']]],
       left: () => [
         { title: 'THIS COMPUTER', lines: [[['keys     ', 't3'], [HOME.replace(homedir(), '~').replace(/\\/g, '/'), 't1']], [['wallets  ', 't3'], [String(ws.length), 't1']],
-          [['locked   ', 't3'], ['with your password', 't2']], [], [['keys never leave this PC', 't3']], [['talks to nodes directly', 't3']]] },
+          [['locked   ', 't3'], ['with your password', 't2']]] },
       ],
       right: () => [
         { title: 'NETWORK', tag: st ? '● LIVE' : '○ OFFLINE', tagSt: st ? 'ok' : 'bad', lines: st ? [
@@ -360,7 +425,10 @@ async function openWallet() {
       }
       if (v === 'new') { await newWallet(); if (acct) return; }
       if (v === 'words') {
-        const w = await ask('24 words:'); if (!w) continue;
+        const w = await ask('24 words:', { words: 24 }); if (!w) continue;
+        const tk = String(w).toLowerCase().split(/[^a-z]+/).filter(Boolean); WORDSET ??= new Set(wordlist());
+        const off = tk.map((x, i) => (WORDSET.has(x) ? 0 : i + 1)).filter(Boolean);
+        if (tk.length !== 24 || off.length > 1) { out(`  ${K.red('✗')} read ${tk.length} words, ${tk.length - off.length} of them from the xchain list${off.length ? `; not in the list: word ${off.slice(0, 12).join(', ')}${off.length > 12 ? ' …' : ''}` : ''}`); out(K.soft('    xchain words are 5 letters (like bomit, sepoz). Other words — BIP-39 from another wallet, a heading — are not xchain words.')); await pause(); continue; }
         const r = await Account.fromWords(w);
         if (r.fixed?.length) out(`  ${K.yellow('!')} fixed a typo: ${r.fixed.map((f) => `${f.was} → ${f.now}`).join(', ')}`);
         await keep(r.account); return;
@@ -379,7 +447,7 @@ async function newWallet() {
   const words = a.words();
   const rows = [];
   for (let i = 0; i < 24; i += 4) rows.push(words.slice(i, i + 4).map((w, j) => `${K.soft(padL(String(i + j + 1), 2))} ${pad(K.b(w), 12)}`).join('  '));
-  out(box([K.yellow('Write these 24 words on paper. They are the ONLY way back into the wallet.'), K.soft('Nobody can restore them for you — not a site, not the network.'), '', ...rows, '', `address  ${a.address}`],
+  out(box([K.yellow('Write these 24 words on paper. They are the ONLY way back into the wallet.'), K.yellow('If you lose them, the wallet and its XPC are lost. Nobody can get them back for you.'), '', ...rows, '', `address  ${a.address}`],
     { title: 'new wallet · recovery words', hint: 'write them down, then press any key' }));
   await key();
   const n = Math.floor(Math.random() * 24);
@@ -500,7 +568,7 @@ async function send() {
   const r = await work('signing (Ed25519 + ML-DSA-87)', (p) => chain.send(acct, addr, { units }, { hold, memo, pick, onProgress: p }));
   trust.receipt({ id: r.id, from: acct.address, to: addr, label: to, units, memo, hold });
   if (hold) {
-    out(`\n  ${K.acc('⏱')} undo window open for ${fmtDur(hold)}. Press ${K.b('u')} to undo, any other key to leave it.`);
+    out(`\n  ${K.acc('')} undo window open for ${fmtDur(hold)}. Press ${K.b('u')} to undo, any other key to leave it.`);
     const k = await key();
     if (k.name === 'u') { const u = await work('undoing', (p) => chain.undo(acct, r.id, { onProgress: p })); out(`  ${K.green('↩')} undone ${K.soft(u.id.slice(0, 12))}`); await pause(); return; }
     out(`  ${K.soft('it lands when the timer ends · id')} ${r.id.slice(0, 16)}…`); await pause(); return;
@@ -700,7 +768,7 @@ const CMDS = ['balance', 'send', 'undo', 'units', 'history', 'split', 'msg', 'to
 const SUB = { split: ['new', 'pay', 'cancel', 'list', 'show'], msg: ['inbox', 'send'], node: ['list', 'add', 'rm', 'forget'], ...SUB2 };
 let jsonOut = false;
 let oneShot = false; // xchain <command> … (not the command center or expert mode)
-const extra = extraCommands({ chain: () => chain, acct: () => acct, out, K, work: (l, f) => (jsonOut ? f(() => {}) : work(l, f)), sealed: (id) => sealed(id), pad, padL, parseDur, fmtDur, shortA, json: () => jsonOut });
+const extra = extraCommands({ chain: () => chain, acct: () => acct, out, K, work: (l, f) => (jsonOut ? f(() => {}) : work(l, f)), sealed: (id) => sealed(id), yesNo: (q) => (process.stdin.isTTY ? yesNo(q) : false), pad, padL, parseDur, fmtDur, shortA, json: () => jsonOut });
 function words(line) { const r = []; let m; const re = /"([^"]*)"|'([^']*)'|(\S+)/g; while ((m = re.exec(line))) r.push(m[1] ?? m[2] ?? m[3]); return r; }
 function opts(args) { const o = {}, rest = []; for (let i = 0; i < args.length; i++) { if (args[i].startsWith('--')) { o[args[i].slice(2)] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : true; } else rest.push(args[i]); } return { o, rest }; }
 

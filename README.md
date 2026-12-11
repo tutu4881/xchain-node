@@ -46,7 +46,21 @@ Join the main network as a validator: [VALIDATORS.md](VALIDATORS.md).
 
 ### Console wallet
 
-One file, no dependencies. Download `xchain.mjs` and `xchain-cli.json` from
+One command installs it (it fetches Node.js if there is none, checks the wallet against the release key and adds
+the `xchain` command). Any of these works; the installer tries every mirror and takes only a copy the release key
+signed, so it does not matter which one answers:
+
+```sh
+irm https://xchaincorex.com/x | iex                                      # Windows (PowerShell)
+irm https://github.com/tutu4881/xchain-node/raw/main/x.ps1 | iex
+irm https://<any xchain node>/x | iex
+curl -fsSL https://xchaincorex.com/x.sh | sh                             # Mac, Linux
+curl -fsSL https://github.com/tutu4881/xchain-node/raw/main/x.sh | sh
+curl -fsSL https://<any xchain node>/x.sh | sh
+```
+
+Every node serves the wallet from the newest signed release it keeps (`GET /wallet/xchain.mjs`,
+`/wallet/xchain-cli.json`), so it stays available while one node is up. By hand: one file, no dependencies. Download `xchain.mjs` and `xchain-cli.json` from
 [Releases](https://github.com/tutu4881/xchain-node/releases) and check the copy before you trust it with a wallet:
 
 ```sh
@@ -55,7 +69,12 @@ node xchain.mjs                                     # the wallet: create or rest
 ```
 
 Or build it yourself from this repository: `node tools/pack-cli.mjs out` (sources in `app/` and `sdk/`).
-The wallet remembers spare nodes the network tells it about, so it keeps working if its usual node is gone.
+The wallet does not take a node's word for anything that matters. It pins the network id, compares answers when it
+knows more than one node, and checks the validators' signatures on seals itself (a light client): starting from a
+checkpoint built into the release, it follows every change of the validator set, so a node cannot show it a seal
+the real validators did not sign. `xchain check <id>` shows the certificate behind a payment, `xchain audit <who>`
+checks where an account's coins came from, `xchain doctor` reports on the wallet, the nodes and the clock.
+The wallet also remembers spare nodes the network tells it about, so it keeps working if its usual node is gone.
 
 ## Check it yourself
 

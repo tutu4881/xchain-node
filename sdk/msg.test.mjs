@@ -24,11 +24,11 @@ yes('different accounts — different keys and mailboxes', kAnn.x !== kBob.x && 
 yes('sizes: X25519 32 bytes, ML-KEM-1024 1568 bytes', kBob.x.length === 64 && kBob.k.length === 3136);
 
 console.log('Sealing');
-const msg = await signMessage(ann, { to: bob.address, text: 'привіт, Боб 👋 — тільки для тебе' });
+const msg = await signMessage(ann, { to: bob.address, text: 'hi Bob, ça va? — only for you (ü, ñ, ß)' });
 const box = await seal(pubOf(kBob), msg);
 const opened = await verifyMessage(await open(kBob, box), bob.address);
-yes('Bob opens it and sees Ann as the sender', opened.from === ann.address && opened.text === 'привіт, Боб 👋 — тільки для тебе');
-yes('the box shows no sender and no text', !JSON.stringify(box).includes(ann.pub.slice(0, 20)) && !JSON.stringify(box).includes('Боб'));
+yes('Bob opens it and sees Ann as the sender', opened.from === ann.address && opened.text === 'hi Bob, ça va? — only for you (ü, ñ, ß)');
+yes('the box shows no sender and no text', !JSON.stringify(box).includes(ann.pub.slice(0, 20)) && !JSON.stringify(box).includes('ça va'));
 const short = await seal(pubOf(kBob), await signMessage(ann, { to: bob.address, text: 'a' }));
 const longer = await seal(pubOf(kBob), await signMessage(ann, { to: bob.address, text: 'a'.repeat(300) }));
 yes('padding: a 1-char and a 300-char message have the same size', short.d.length === longer.d.length);

@@ -48,8 +48,36 @@ function loadShared(dir, pub) {
   try {
     const m = JSON.parse(readFileSync(join(dir, 'release.json'), 'utf8'));
     const pkg = readFileSync(join(dir, 'xchain-node.tar.gz'));
-    return !checkManifest(m, pub) && fits(m, pkg) ? { m, pkg } : null;
+    if (checkManifest(m, pub) || !fits(m, pkg)) return null;
+    if (!existsSync(join(dir, 'wallet', 'xchain-cli.json'))) unpackWallet(dir);
+    return { m, pkg };
   } catch { return null; }
+}
+
+// The console wallet travels inside the signed node package (wallet/: xchain.mjs, its signed manifest and the two
+// installers). Every node unpacks the newest one it keeps and serves it over HTTP (GET /wallet/…, /x, /x.sh), so the
+// wallet can be installed from any node even when every site is gone. The files carry their own signature: whoever
+// downloads them checks it (the installers and `xchain verify` do), so a node cannot pass off a changed copy.
+export const WALLET_FILES = ['xchain.mjs', 'xchain-cli.json', 'x.ps1', 'x.sh'];
+function unpackWallet(dir) {
+  const work = join(dir, 'wallet.new');
+  try {
+    rmSync(work, { recursive: true, force: true });
+    mkdirSync(work, { recursive: true });
+    execFileSync('tar', ['-xzf', '../xchain-node.tar.gz', 'xchain-node/wallet'], { cwd: work, stdio: 'ignore' });
+    const from = join(work, 'xchain-node', 'wallet');
+    if (!WALLET_FILES.every((f) => existsSync(join(from, f)))) throw new Error('no wallet in this package');
+    rmSync(join(dir, 'wallet'), { recursive: true, force: true });
+    renameSync(from, join(dir, 'wallet'));
+  } catch { /* an older package without the wallet: nothing to serve yet */ }
+  rmSync(work, { recursive: true, force: true });
+}
+// Where this node serves the wallet from: the newest release it keeps, or else its own install.
+export function walletDir(data, root) {
+  const shared = join(updateDir(data), 'share', 'wallet');
+  if (existsSync(join(shared, 'xchain-cli.json'))) return shared;
+  const own = join(root, 'wallet');
+  return existsSync(join(own, 'xchain-cli.json')) ? own : null;
 }
 function saveShared(dir, m, pkg) {
   mkdirSync(dir, { recursive: true });
@@ -57,14 +85,15 @@ function saveShared(dir, m, pkg) {
   writeFileSync(join(dir, 'release.json.new'), JSON.stringify(m));
   renameSync(join(dir, 'xchain-node.tar.gz.new'), join(dir, 'xchain-node.tar.gz'));
   renameSync(join(dir, 'release.json.new'), join(dir, 'release.json'));
+  unpackWallet(dir);
 }
 
 export function startUpdater({ root, data, log, beforeExit = () => {}, node = null, install = true, pub = releasePub() }) {
   // `pub` is only ever passed by tests (their own throwaway release key); a node always uses the pinned key.
-  if (!pub) { log('⏸ releases: no release key in this build'); return null; }
+  if (!pub) { log('releases: no release key in this build'); return null; }
   const share = process.env.XCHAIN_RELEASE_SHARE !== '0';
   if (process.env.XCHAIN_AUTO_UPDATE === '0') install = false;
-  if (!install && !share) { log('⏸ automatic updates are off (XCHAIN_AUTO_UPDATE=0, XCHAIN_RELEASE_SHARE=0)'); return null; }
+  if (!install && !share) { log('automatic updates are off (XCHAIN_AUTO_UPDATE=0, XCHAIN_RELEASE_SHARE=0)'); return null; }
   const sources = (process.env.XCHAIN_UPDATE_URL ? process.env.XCHAIN_UPDATE_URL.split(',') : SOURCES).map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
   const dir = updateDir(data);
   const shareDir = join(dir, 'share');
@@ -75,15 +104,15 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
   let fetching = null;                               // { build, peer, parts, n, done, fail, timer }
   let upDay = { day: 0, bytes: 0 };
   let waiting = null;
-  log(`🔄 releases: build ${build || 'source'}, ${install ? 'installs' : 'does not install'} updates${share ? ', passes them on to peers' : ''}; sources ${sources.join(', ')}`);
+  log(`releases: build ${build || 'source'}, ${install ? 'installs' : 'does not install'} updates${share ? ', passes them on to peers' : ''}; sources ${sources.join(', ')}`);
 
   // ── p2p: tell peers what we have, answer their requests, take parts from them ──
   const announce = (to) => { if (shared && p2p) for (const p of to ?? p2p.peersWith(CAP)) p2p.send(p, { t: 'REL', m: shared.m }); };
   const keep = (m, pkg, from) => {
     if (!share || (shared && shared.m.build >= m.build)) return;
-    try { saveShared(shareDir, m, pkg); } catch (e) { log(`⚠ release ${m.build} not kept for peers: ${e.message}`); return; }
+    try { saveShared(shareDir, m, pkg); } catch (e) { log(`release ${m.build} not kept for peers: ${e.message}`); return; }
     shared = { m, pkg };
-    log(`📦 release ${m.build} kept for peers (from ${from})`);
+    log(`release ${m.build} kept for peers (from ${from})`);
     announce();
   };
   if (p2p && share) {
@@ -146,9 +175,9 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
       f.timer = setTimeout(() => f.fail('no answer'), 15_000);
       p2p.send(p, { t: 'RELGET', build: f.m.build, i: f.parts.length });
     };
-    f.fail = (why) => { clearTimeout(f.timer); if (fetching === f) fetching = null; log(`⚠ release ${f.m.build} from ${peer.name}: ${why}`); setTimeout(pull, 5000); };
+    f.fail = (why) => { clearTimeout(f.timer); if (fetching === f) fetching = null; log(`release ${f.m.build} from ${peer.name}: ${why}`); setTimeout(pull, 5000); };
     f.done = (pkg) => { clearTimeout(f.timer); fetching = null; offers.delete(f.m.build); keep(f.m, pkg, `peer ${peer.name}`); maybeInstall(f.m, pkg); };
-    log(`📥 release ${f.m.build}: fetching from peer ${peer.name}`);
+    log(`release ${f.m.build}: fetching from peer ${peer.name}`);
     f.ask();
   };
 
@@ -161,7 +190,7 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
         if (!r.ok) continue;
         const m = await r.json();
         const bad = checkManifest(m, pub);
-        if (bad) { log(`⚠ ${base}: ${bad}`); continue; }
+        if (bad) { log(`${base}: ${bad}`); continue; }
         if (!best || m.build > best.m.build) best = { m, base };
       } catch { /* the next source */ }
     }
@@ -170,7 +199,7 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
       try {
         const pkg = Buffer.from(await (await fetch(`${base}/xchain-node.tar.gz`, { signal: AbortSignal.timeout(120_000) })).arrayBuffer());
         if (fits(best.m, pkg)) { keep(best.m, pkg, base); return { m: best.m, pkg }; }
-        log(`⚠ ${base}: build ${best.m.build} does not match the signed checksum`);
+        log(`${base}: build ${best.m.build} does not match the signed checksum`);
       } catch { /* the next source */ }
     }
   };
@@ -178,21 +207,21 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
   const maybeInstall = (m, pkg) => {
     if (!install || m.build <= build || existsSync(join(dir, `bad-${m.build}`))) return;
     const at = m.published + RELEASE_DELAY;
-    if (Date.now() < at) { if (waiting !== m.build) { waiting = m.build; log(`🔄 build ${m.build} is published; it installs after ${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`); } return; }
+    if (Date.now() < at) { if (waiting !== m.build) { waiting = m.build; log(`build ${m.build} is published; it installs after ${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`); } return; }
     const work = join(dir, String(m.build));
     rmSync(work, { recursive: true, force: true });
     mkdirSync(work, { recursive: true });
     writeFileSync(join(work, 'xchain-node.tar.gz'), pkg);
     execFileSync('tar', ['-xzf', 'xchain-node.tar.gz'], { cwd: work });
     const fresh = join(work, 'xchain-node');
-    if (currentBuild(fresh) !== m.build) { log(`⚠ build ${m.build}: the package says it is another build — not installed`); return; }
+    if (currentBuild(fresh) !== m.build) { log(`build ${m.build}: the package says it is another build — not installed`); return; }
     rmSync(join(dir, 'previous'), { recursive: true, force: true });
     copyCode(root, join(dir, 'previous'));
     copyCode(fresh, root);
     writeFileSync(join(dir, 'pending.json'), JSON.stringify({ build: m.build, from: build, at: Date.now() }));
     rmSync(join(dir, 'boots'), { force: true });
     rmSync(work, { recursive: true, force: true });
-    log(`✅ build ${m.build} installed (was ${build || 'source'}): restarting on the new code`);
+    log(`✓ build ${m.build} installed (was ${build || 'source'}): restarting on the new code`);
     try { beforeExit(); } catch { /* the journal is append-only: a restart loses nothing that was sealed */ }
     setTimeout(() => process.exit(75), 1500);
   };
@@ -204,7 +233,7 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
       if (have) maybeInstall(have.m, have.pkg);
       else if (!fetching && offers.size) pull();
     } catch (e) {
-      log(`⚠ update check failed: ${e.message}`);
+      log(`update check failed: ${e.message}`);
     }
   };
   const loop = () => setTimeout(async () => { await check(); loop(); }, EVERY + Math.floor(Math.random() * 30 * 60_000));
@@ -224,7 +253,7 @@ export function confirmWhenHealthy({ data, log, height }) {
       rmSync(p, { force: true });
       rmSync(join(dir, 'boots'), { force: true });
       let b = '?'; try { b = JSON.parse(readFileSync(join(dir, 'previous', 'build.json'), 'utf8')).build; } catch { /* source */ }
-      log(`✅ update confirmed: running fine for ${HEALTHY_AFTER / 60_000} min (previous build ${b} kept for a manual rollback)`);
+      log(`✓ update confirmed: running fine for ${HEALTHY_AFTER / 60_000} min (previous build ${b} kept for a manual rollback)`);
     }
   }, HEALTHY_AFTER);
 }

@@ -192,7 +192,7 @@ export class Consensus {
         const peerUsed = pb && now - pb.since < 3600_000 ? pb.bytes : 0;
         if (now - this.syncDay.since >= 86_400_000) this.syncDay = { since: now, bytes: 0, warned: false };
         if (peerUsed >= SYNC_PEER_BYTES || this.syncDay.bytes >= SYNC_DAY_BYTES) {
-          if (this.syncDay.bytes >= SYNC_DAY_BYTES && !this.syncDay.warned) { this.syncDay.warned = true; this.node.log(`⏸ history sync budget for today used (${Math.round(SYNC_DAY_BYTES / 1048576)} MB): peers catch up tomorrow or from other nodes`); }
+          if (this.syncDay.bytes >= SYNC_DAY_BYTES && !this.syncDay.warned) { this.syncDay.warned = true; this.node.log(`history sync budget for today used (${Math.round(SYNC_DAY_BYTES / 1048576)} MB): peers catch up tomorrow or from other nodes`); }
           return true;
         }
         let sent = 0;
@@ -221,7 +221,7 @@ export class Consensus {
     this.cur.r = r;
     this.cur.since = Date.now();
     const set = this.#set();
-    this.node.log(`⏱ seal #${this.height}: round ${r} (${why}), proposer ${this.vname(proposerFor(set, this.height, r))}${this.lock ? `, locked on ${this.lock.key.slice(0, 6)}` : ''}`);
+    this.node.log(`seal #${this.height}: round ${r} (${why}), proposer ${this.vname(proposerFor(set, this.height, r))}${this.lock ? `, locked on ${this.lock.key.slice(0, 6)}` : ''}`);
     this.#tryPrevote();
   }
 
@@ -235,7 +235,7 @@ export class Consensus {
     if (++this.ticks % 12 === 0) node.p2p.broadcast({ t: 'STATUS', h: node.seals.length });
     // Seals of our own journal that did not load: wait for peers to bring them, never sign another seal there.
     if (node.holdUntil && h <= node.holdUntil) {
-      if (!this.holdLogged) { this.holdLogged = true; node.log(`⏸ not signing seal #${h}: my journal already has seals up to #${node.holdUntil} — waiting for them from peers`); }
+      if (!this.holdLogged) { this.holdLogged = true; node.log(`not signing seal #${h}: my journal already has seals up to #${node.holdUntil} — waiting for them from peers`); }
       return;
     }
 
@@ -270,18 +270,18 @@ export class Consensus {
     // Time is part of the content: repeating content that was already voted on, we take its time too.
     const time = base ? base.time : Math.max(Date.now(), node.lastSealTime() + 1);
     if (!base) {
-      try { ({ mint, next } = node.draftSeal({ h, r, xs, v: this.key.pub, time })); } catch (e) { node.log(`⚠ cannot draft a seal: ${e.message}`); return; }
+      try { ({ mint, next } = node.draftSeal({ h, r, xs, v: this.key.pub, time })); } catch (e) { node.log(`cannot draft a seal: ${e.message}`); return; }
     }
     // The signing journal for proposals too: after a restart in the same round — only the same content
     // (otherwise two different seals of one (h, r) — a double proposal, which is penalised).
     const body = { net: node.net, h, prev: node.lastSealId(), r, xs, next, mint, time };
     this.proposed.add(tag);
     if (!this.journal.claim(h, r, 'prop', sealKey(body))) {
-      node.log(`🛑 not proposing: in round ${r} of height ${h} I already signed other content (journal)`);
+      node.log(`not proposing: in round ${r} of height ${h} I already signed other content (journal)`);
       return;
     }
     const seal = makeSeal(this.key, body);
-    node.log(`📜 proposing seal #${h} (round ${r}): ${xs.length ? `${xs.length} objects` : 'empty (heartbeat)'}${next ? ' + next epoch set' : ''}${base ? ' (content already voted for)' : ''}`);
+    node.log(`proposing seal #${h} (round ${r}): ${xs.length ? `${xs.length} objects` : 'empty (heartbeat)'}${next ? ' + next epoch set' : ''}${base ? ' (content already voted for)' : ''}`);
     this.#onPropose(seal, null);
   }
 
@@ -324,7 +324,7 @@ export class Consensus {
       const tag = `${seal.h}|${seal.r}`;
       if (first && first.proposer === seal.proposer && !this.equivocated.has(tag)) {
         this.equivocated.add(tag);
-        this.node.log(`⚠ ${this.vname(seal.proposer)} proposed two different seals #${seal.h} in round ${seal.r}: building evidence`);
+        this.node.log(`${this.vname(seal.proposer)} proposed two different seals #${seal.h} in round ${seal.r}: building evidence`);
         this.node.receive(makeProposalEvidence(this.node.net, first, seal), null, 'consensus');
       }
     }
@@ -348,12 +348,12 @@ export class Consensus {
     const res = node.checkSealContent(seal);
     if (res.missing) { node.requestX(res.missing); return; }
     if (res.error) {
-      if (!this.refused.has(key)) { this.refused.add(key); node.log(`❌ not supporting seal #${seal.h} from ${this.vname(seal.proposer)}: ${res.error}`); }
+      if (!this.refused.has(key)) { this.refused.add(key); node.log(`✗ not supporting seal #${seal.h} from ${this.vname(seal.proposer)}: ${res.error}`); }
       return;
     }
     const policy = node.votePolicy(seal, { locked: this.lock?.key === key });
     if (policy) {
-      if (!this.refused.has(key)) { this.refused.add(key); node.log(`⏳ not voting for seal #${seal.h} yet: ${policy}`); }
+      if (!this.refused.has(key)) { this.refused.add(key); node.log(`not voting for seal #${seal.h} yet: ${policy}`); }
       return;
     }
     const vote = this.#sign(seal.h, r, 'pre', key);
@@ -365,7 +365,7 @@ export class Consensus {
   // Sign a vote only if no OTHER content was signed at this (h, r, kind) yet. Written to disk BEFORE it goes out.
   #sign(h, r, kind, key) {
     if (!this.journal.claim(h, r, kind, key)) {
-      this.node.log(`🛑 not signing: in the ${kind} vote of height ${h}, round ${r} I already signed other content (journal)`);
+      this.node.log(`not signing: in the ${kind} vote of height ${h}, round ${r} I already signed other content (journal)`);
       return null;
     }
     return makeVote(this.key, { net: this.node.net, h, r, kind, key });
@@ -385,7 +385,7 @@ export class Consensus {
       if (m.has(vote.voter)) {
         if (k !== vote.seal) {
           // Two signed votes for different things in one round — this is proof. Hand it to the network.
-          this.node.log(`⚠ ${this.vname(vote.voter)} votes a second time (${vote.kind}, round ${vote.r}) for other content: building evidence`);
+          this.node.log(`${this.vname(vote.voter)} votes a second time (${vote.kind}, round ${vote.r}) for other content: building evidence`);
           this.node.receive(makeEvidence(this.node.net, m.get(vote.voter), vote), null, 'consensus');
         }
         return;
@@ -440,14 +440,14 @@ export class Consensus {
     if (this.#weight(r, 'pre', key) >= q) {
       if (!prop) return;
       if (!this.lock || r > this.lock.r) {
-        if (this.lock && this.lock.key !== key) this.node.log(`🔁 relocking: > 2/3 of stake backed other content in round ${r}`);
+        if (this.lock && this.lock.key !== key) this.node.log(`relocking: > 2/3 of stake backed other content in round ${r}`);
         this.lock = { key, r };
       }
       if (this.#myWeight() && r === this.cur.r && !this.myCom.has(r) && this.proposals.has(key)) {
         const vote = this.#sign(this.height, r, 'com', key);
         if (!vote) return;
         this.myCom.set(r, vote);
-        this.node.log(`🗳 final vote (weight ${this.#myWeight()}) for seal #${this.height}, round ${r}`);
+        this.node.log(`final vote (weight ${this.#myWeight()}) for seal #${this.height}, round ${r}`);
         this.#onVote(vote, null);
         return;
       }
@@ -496,20 +496,20 @@ export class Consensus {
           checkCertificate(f.seal, f.votes, ctx);
           f.verified = true;
         } catch (e) {
-          node.log(`⚠ certificate of seal #${h} is not valid: ${e.message}`);
+          node.log(`certificate of seal #${h} is not valid: ${e.message}`);
           this.future.delete(h);
           return;
         }
       }
       if (f.seal.prev !== node.lastSealId()) {
-        node.log(`⚠ seal #${h} does not continue my chain of seals: skipping`);
+        node.log(`seal #${h} does not continue my chain of seals: skipping`);
         this.future.delete(h);
         return;
       }
       const res = node.checkSealContent(f.seal);
       if (res.missing) { node.requestX(res.missing); return; }
       if (res.error) {
-        node.log(`⚠ seal #${h} has > 2/3 of stake but does not fit my ledger: ${res.error}`);
+        node.log(`seal #${h} has > 2/3 of stake but does not fit my ledger: ${res.error}`);
         this.future.delete(h);
         return;
       }

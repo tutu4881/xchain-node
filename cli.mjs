@@ -144,13 +144,13 @@ const waitState = async (nodes, id, want, ms = 30_000) => {
 };
 
 const STATE = {
-  final: [C.green, '🔏 final'],
+  final: [C.green, 'final'],
   accepted: [C.green, '✓ accepted'],
-  conflict: [C.red, '⚔ conflict'],
-  rejected: [C.red, '🚫 rejected'],
+  conflict: [C.red, 'conflict'],
+  rejected: [C.red, 'rejected'],
   cancelled: [C.yellow, '↩ undone'],
-  blocked: [C.yellow, '⏸ waiting for a seal'],
-  orphan: [C.yellow, '🧩 orphan'],
+  blocked: [C.yellow, 'waiting for a seal'],
+  orphan: [C.yellow, 'orphan'],
   unknown: [C.dim, '— not seen'],
 };
 const stateIcon = new Proxy({}, { get: (_, s) => { const [c, t] = STATE[s] ?? STATE.unknown; return `${c}${t.padEnd(16)}${C.reset}`; } });
@@ -322,7 +322,7 @@ ${C.green}xchain${C.reset} — commands
     // The network just became busy — the node says how much work is needed; compute again once.
     const probe = await api(n, '/x', x);
     if (probe.need) {
-      console.log(`${C.yellow}🏋 the network is busy: computing ${probe.need} bits instead of ${made.work}${C.reset}`);
+      console.log(`${C.yellow}the network is busy: computing ${probe.need} bits instead of ${made.work}${C.reset}`);
       made = await makeTransfer(n, from, to, tokens, flags.hold, probe.need);
       x = sign(made);
     }
@@ -351,10 +351,10 @@ ${C.green}xchain${C.reset} — commands
     if (!v.stakes.length) console.log(`    ${C.dim}nobody has staked yet${C.reset}`);
     for (const s of v.stakes) console.log(`    ${s.name.padEnd(8)} ${xpc(s.total).padStart(14)}${s.total < v.minStake ? ` ${C.yellow}(below the minimum)${C.reset}` : ''}  ${C.dim}from: ${s.by.map((b) => `${b.name} ${xpc(b.count, { ticker: false })}`).join(', ')}${C.reset}`);
     console.log(`  next epoch set: ${v.preview.map((x) => `${x.name}:${xpc(x.weight, { ticker: false })}`).join(', ')}${v.preview.length >= R.capFrom ? ` ${C.dim}(weight cap ${R.capPct}%)${C.reset}` : ''}`);
-    if (v.jailed.length) console.log(`  ${C.red}⚖ jailed for double voting: ${v.jailed.map((j) => `${j.name} until ${new Date(j.until).toLocaleString('en-GB')}`).join(', ')}${C.reset}`);
-    if (v.benched.length) console.log(`  ${C.yellow}⏸ sit out the next epoch (missed > ${R.missPct}% of turns): ${v.benched.map((b) => `${b.name} — ${b.misses} of ${b.turns}`).join(', ')}${C.reset}`);
-    console.log(`  🎁 issued as rewards: ${xpc(v.supply.minted)} · 🔥 burned by penalties: ${xpc(v.supply.burned - v.supply.fees)} · circulating: ${xpc(v.supply.circulating)}`);
-    console.log(`  🏦 network wallet: ${xpc(v.supply.feeBalance)} (nick sale fees: ${xpc(v.supply.fees)}) · nicks: ${v.supply.nicks}`);
+    if (v.jailed.length) console.log(`  ${C.red}jailed for double voting: ${v.jailed.map((j) => `${j.name} until ${new Date(j.until).toLocaleString('en-GB')}`).join(', ')}${C.reset}`);
+    if (v.benched.length) console.log(`  ${C.yellow}sit out the next epoch (missed > ${R.missPct}% of turns): ${v.benched.map((b) => `${b.name} — ${b.misses} of ${b.turns}`).join(', ')}${C.reset}`);
+    console.log(`  issued as rewards: ${xpc(v.supply.minted)} · burned by penalties: ${xpc(v.supply.burned - v.supply.fees)} · circulating: ${xpc(v.supply.circulating)}`);
+    console.log(`  network wallet: ${xpc(v.supply.feeBalance)} (nick sale fees: ${xpc(v.supply.fees)}) · nicks: ${v.supply.nicks}`);
     if (v.rewards.length) console.log(`  ${C.dim}rewards: ${v.rewards.map((r) => `${r.name} ${xpc(r.count, { ticker: false })}`).join(', ')}${C.reset}`);
     const inSet = new Set(v.set.map((x) => x.name));
     const others = v.keys.filter((k) => !inSet.has(k.name)).map((k) => k.name);
@@ -372,7 +372,7 @@ ${C.green}xchain${C.reset} — commands
     const x = buildX(kp, { net: cfg.genesis.z, work: await workNow(n), head: acc.head, unspent: acc.unspent }, kp.address, ranges, { lock: resolveValidator(validator), source: 'any' });
     const r = await api(n, '/x', x);
     if (r.status !== 'ok') throw new Error(`${r.status}: ${r.error ?? ''}`);
-    console.log(`${C.green}🔒 ${who} staked ${xpc(countUnits(ranges))} on ${validator}${C.reset} — affects the set from the next epoch`);
+    console.log(`${C.green}${who} staked ${xpc(countUnits(ranges))} on ${validator}${C.reset} — affects the set from the next epoch`);
   },
 
   async unstake() {
@@ -386,7 +386,7 @@ ${C.green}xchain${C.reset} — commands
     const x = buildX(kp, { net: cfg.genesis.z, work: await workNow(n), head: acc.head, unspent: acc.unspent }, kp.address, ranges, { source: 'locked' });
     const r = await api(n, '/x', x);
     if (r.status !== 'ok') throw new Error(`${r.status}: ${r.error ?? ''}`);
-    console.log(`${C.green}🔓 ${who} unlocked ${xpc(countUnits(ranges))}${C.reset} — the validator's weight drops from the next epoch; spendable after ${fmtDuration(cfg.rules.unbondMs)}`);
+    console.log(`${C.green}${who} unlocked ${xpc(countUnits(ranges))}${C.reset} — the validator's weight drops from the next epoch; spendable after ${fmtDuration(cfg.rules.unbondMs)}`);
   },
 
   async 'stake-test'() {
@@ -426,7 +426,7 @@ ${C.green}xchain${C.reset} — commands
     step('2) user1 stakes: node1 300 XPC, node2 200, node5 100, node3 60; node4 — nothing');
     for (const [v, r] of [['node1', R(1, 300)], ['node2', R(301, 500)], ['node5', R(501, 600)], ['node3', R(601, 660)]]) {
       await post(await build(u1.address, [r], { lock: resolveValidator(v), source: 'any' }));
-      console.log(`   🔒 ${xpc(r[1] - r[0] + 1)} → ${v}`);
+      console.log(`   ${xpc(r[1] - r[0] + 1)} → ${v}`);
       await sleep(300);
     }
     const e0 = await epochNow();
@@ -459,7 +459,7 @@ ${C.green}xchain${C.reset} — commands
 
     step('6) user1 takes the stake from node5 → from the next epoch node5 is not a validator');
     await post(await build(u1.address, [R(501, 600)], { source: 'locked' }));
-    console.log('   🔓 100 XPC from node5 unlocked');
+    console.log('   100 XPC from node5 unlocked');
     await waitEpoch((await epochNow()) + 1);
     await commands.validators();
 
@@ -534,7 +534,7 @@ ${C.green}xchain${C.reset} — commands
     step('1) Stake: node1 300 XPC, node2 150, node3 100, node5 100 (node4 — nothing)');
     for (const [v, r] of [['node1', R(1, 300)], ['node2', R(301, 450)], ['node3', R(451, 550)], ['node5', R(551, 650)]]) {
       await post(await build(u1.address, [r], { lock: resolveValidator(v), source: 'any' }));
-      console.log(`   🔒 ${xpc(r[1] - r[0] + 1)} → ${v}`);
+      console.log(`   ${xpc(r[1] - r[0] + 1)} → ${v}`);
       await sleep(300);
     }
     const e0 = await epochNow();
@@ -562,7 +562,7 @@ ${C.green}xchain${C.reset} — commands
     const T = base + 450 * U + 1; // the first unit of the unlocked amount
     step('3) Unlocking: user1 takes 10 XPC from node3 and tries to give them away at once');
     await post(await build(u1.address, [R(451, 460)], { source: 'locked' }));
-    console.log(`   🔓 10 XPC unlocked; period — ${fmtDuration(cfg.rules.unbondMs)}`);
+    console.log(`   10 XPC unlocked; period — ${fmtDuration(cfg.rules.unbondMs)}`);
     await sleep(1500);
     try {
       const s = await accOf('user1');
@@ -622,7 +622,7 @@ ${C.green}xchain${C.reset} — commands
     const p = makeProfile(kp, { net: cfg.genesis.z, n: (last?.n ?? 0) + 1, name: flags.name ?? last?.name ?? '', bio: flags.bio ?? last?.bio ?? '', commission }, cfg.work);
     const r = await api(n, '/x', p);
     if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-    console.log(`${C.green}🪪 profile ${who}${C.reset}: «${p.name}» (version ${p.n})${commission !== null ? ` · commission ${commission}% from the next epoch` : ''} — takes effect once sealed`);
+    console.log(`${C.green}profile ${who}${C.reset}: «${p.name}» (version ${p.n})${commission !== null ? ` · commission ${commission}% from the next epoch` : ''} — takes effect once sealed`);
   },
 
   // Nicks:  nick claim user1 olena · nick offer user1 olena --price 50 [--to user2] [--give c] [--hours 24] · nick buy user2 olena
@@ -640,7 +640,7 @@ ${C.green}xchain${C.reset} — commands
       const { x, work, ms } = buildClaim(kp, cfg, acc, name, await workNow(n));
       const r = await api(n, '/x', x);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      console.log(`${C.green}🏷 ${who} takes @${x.nick.name}${C.reset} — fee ${xpc(cfg.rules.nickFee)} to the network wallet · work ${work} bits, ${(ms / 1000).toFixed(1)} s`);
+      console.log(`${C.green}${who} takes @${x.nick.name}${C.reset} — fee ${xpc(cfg.rules.nickFee)} to the network wallet · work ${work} bits, ${(ms / 1000).toFixed(1)} s`);
       console.log(`  ${C.dim}the nick becomes yours after a seal${C.reset}`);
       return;
     }
@@ -653,7 +653,7 @@ ${C.green}xchain${C.reset} — commands
       const offer = makeOffer(kp, { net: cfg.genesis.z, name, price, give: flags.give ?? null, buyer, expires, ver });
       mkdirSync(join(DATA, 'offers'), { recursive: true });
       writeFileSync(join(DATA, 'offers', `${offer.name}.json`), JSON.stringify(offer, null, 2));
-      console.log(`${C.green}📜 offer signed:${C.reset} @${offer.name} for ${xpc(price)}${offer.give ? ` + @${offer.give}` : ''} ${buyer ? `only for ${flags.to}` : 'to anyone'}, valid until ${new Date(expires).toLocaleString('en-GB')}`);
+      console.log(`${C.green}offer signed:${C.reset} @${offer.name} for ${xpc(price)}${offer.give ? ` + @${offer.give}` : ''} ${buyer ? `only for ${flags.to}` : 'to anyone'}, valid until ${new Date(expires).toLocaleString('en-GB')}`);
       console.log(`  ${C.dim}the network takes ${cfg.rules.nickSalePermille / 10}% of the proceeds: you get ${xpc(price - Math.floor((price * cfg.rules.nickSalePermille) / 1000))}${C.reset}`);
       console.log(`  file: data/offers/${offer.name}.json — or give the buyer this line:\n  ${C.dim}${offerToText(offer).slice(0, 80)}…${C.reset}`);
       return;
@@ -663,7 +663,7 @@ ${C.green}xchain${C.reset} — commands
       const { x } = buildBuy(kp, cfg, acc, offer, await workNow(n));
       const r = await api(n, '/x', x);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      console.log(`${C.green}🏷 ${who} buys @${offer.name} for ${xpc(offer.price)}${offer.give ? ` + @${offer.give}` : ''}${C.reset} — the nick and the tokens move together, after a seal`);
+      console.log(`${C.green}${who} buys @${offer.name} for ${xpc(offer.price)}${offer.give ? ` + @${offer.give}` : ''}${C.reset} — the nick and the tokens move together, after a seal`);
       return;
     }
     throw new Error(`unknown action: ${sub} (claim | offer | buy)`);
@@ -873,11 +873,11 @@ ${C.green}xchain${C.reset} — commands
       console.log(`${C.cyan}${who}${C.reset}  ${g.address}`);
       if (!g.guard) console.log(`  ${C.dim}no protection${C.reset}`);
       else {
-        console.log(`  🛡 guardians: ${g.guard.guardians.map((x) => x.name).join(', ') || '—'}${g.guard.guardians.length ? ` · recovery needs ${g.guard.threshold}` : ''}`);
+        console.log(`  guardians: ${g.guard.guardians.map((x) => x.name).join(', ') || '—'}${g.guard.guardians.length ? ` · recovery needs ${g.guard.threshold}` : ''}`);
         console.log(`  limit without a second signature: ${g.guard.limit === null ? 'none' : `${xpc(g.guard.limit)} a day`} · sent in the last day: ${xpc(g.sentToday)}`);
       }
-      if (g.pending) console.log(`  ${C.yellow}⏳ a delayed change (without a guardian's signature) takes effect ${new Date(g.pending.at).toLocaleString('en-GB')}: guardians ${g.pending.guardians.map((x) => x.name).join(', ') || '—'}, limit ${g.pending.limit === null ? 'none' : xpc(g.pending.limit)}${C.reset}`);
-      if (g.recovery) console.log(`  ${C.yellow}🛟 guardians (${g.recovery.by.join(', ')}) ask to move everything to ${g.recovery.toName} — ${new Date(g.recovery.at).toLocaleString('en-GB')}; to cancel: node cli.mjs recover cancel ${who}${C.reset}`);
+      if (g.pending) console.log(`  ${C.yellow}a delayed change (without a guardian's signature) takes effect ${new Date(g.pending.at).toLocaleString('en-GB')}: guardians ${g.pending.guardians.map((x) => x.name).join(', ') || '—'}, limit ${g.pending.limit === null ? 'none' : xpc(g.pending.limit)}${C.reset}`);
+      if (g.recovery) console.log(`  ${C.yellow}guardians (${g.recovery.by.join(', ')}) ask to move everything to ${g.recovery.toName} — ${new Date(g.recovery.at).toLocaleString('en-GB')}; to cancel: node cli.mjs recover cancel ${who}${C.reset}`);
       if (g.guarding.length) console.log(`  ${C.dim}is a guardian for: ${g.guarding.map((x) => x.name).join(', ')}${C.reset}`);
       return;
     }
@@ -893,7 +893,7 @@ ${C.green}xchain${C.reset} — commands
     const r = await api(n, '/x', g);
     if (r.status !== 'ok') throw new Error(r.error ?? r.status);
     const later = cur.guard && cur.guard.guardians.length && !flags.co;
-    console.log(`${C.green}🛡 ${who}${C.reset}: guardians ${guardians.length ? flags.guardians : '—'}${guardians.length ? ` (for recovery ${threshold})` : ''}, limit ${limit === null ? 'none' : xpc(limit) + '/day'}`);
+    console.log(`${C.green}${who}${C.reset}: guardians ${guardians.length ? flags.guardians : '—'}${guardians.length ? ` (for recovery ${threshold})` : ''}, limit ${limit === null ? 'none' : xpc(limit) + '/day'}`);
     console.log(later ? `  ${C.yellow}protection was already on and no guardian signed — the change takes effect in ${fmtDuration(cfg.rules.guardDelayMs)}${C.reset}` : '  in force after a seal');
   },
 
@@ -907,7 +907,7 @@ ${C.green}xchain${C.reset} — commands
       for (const g of String(flags.by).split(',')) r = addRecoverSig(r, loadWallet(g.trim()));
       const res = await api(n, '/x', r);
       if (res.status !== 'ok') throw new Error(res.error ?? res.status);
-      console.log(`${C.yellow}🛟 request: move everything from ${who} to ${flags.to}${C.reset} — runs ${fmtDuration(cfg.rules.recoverDelayMs)} after a seal, unless the owner cancels`);
+      console.log(`${C.yellow}request: move everything from ${who} to ${flags.to}${C.reset} — runs ${fmtDuration(cfg.rules.recoverDelayMs)} after a seal, unless the owner cancels`);
       return;
     }
     if (sub === 'cancel') {
@@ -916,7 +916,7 @@ ${C.green}xchain${C.reset} — commands
       if (!g.recovery) throw new Error(`there is no recovery request for ${who}`);
       const res = await api(n, '/x', makeRCancel(kp, { net: cfg.genesis.z, target: g.recovery.z }, cfg.work));
       if (res.status !== 'ok') throw new Error(res.error ?? res.status);
-      console.log(`${C.green}✋ ${who} cancelled the recovery request${C.reset}`);
+      console.log(`${C.green}${who} cancelled the recovery request${C.reset}`);
       return;
     }
     throw new Error('recover start | recover cancel');
@@ -952,7 +952,7 @@ ${C.green}xchain${C.reset} — commands
     const guardOf = () => api(a, `/guard/${anna.address}`);
     const show = async () => {
       const g = await guardOf();
-      console.log(`   ${C.dim}anna's protection: guardians ${g.guard?.guardians.map((x) => nm(x.address)).join(', ') || '—'}, limit ${g.guard?.limit == null ? 'none' : xpc(g.guard.limit)}, sent in the last day ${xpc(g.sentToday)}${g.pending ? ` · ⏳ delayed: guardians ${g.pending.guardians.map((x) => nm(x.address)).join(', ') || '—'}, limit ${g.pending.limit == null ? 'none' : xpc(g.pending.limit)}` : ''}${C.reset}`);
+      console.log(`   ${C.dim}anna's protection: guardians ${g.guard?.guardians.map((x) => nm(x.address)).join(', ') || '—'}, limit ${g.guard?.limit == null ? 'none' : xpc(g.guard.limit)}, sent in the last day ${xpc(g.sentToday)}${g.pending ? ` · delayed: guardians ${g.pending.guardians.map((x) => nm(x.address)).join(', ') || '—'}, limit ${g.pending.limit == null ? 'none' : xpc(g.pending.limit)}` : ''}${C.reset}`);
     };
 
     step('0) user1 gives anna 200 XPC');
@@ -1154,7 +1154,7 @@ ${C.green}xchain${C.reset} — commands
       const p = makeProposal(loadWallet(who), { net: cfg.genesis.z, title: flags.title, changes, version }, await workNow(n));
       const r = await api(n, '/x', p);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      console.log(`${C.green}🗳 proposal submitted${C.reset}: ${p.z.slice(0, 8)} «${p.title}» — voting after a seal, ${fmtDuration((await api(n, '/gov')).rules.voteMs)}`);
+      console.log(`${C.green}proposal submitted${C.reset}: ${p.z.slice(0, 8)} «${p.title}» — voting after a seal, ${fmtDuration((await api(n, '/gov')).rules.voteMs)}`);
       return;
     }
     if (sub === 'vote') {
@@ -1165,7 +1165,7 @@ ${C.green}xchain${C.reset} — commands
       const b = makeBallot(loadWallet(who), { net: cfg.genesis.z, proposal: p.z, choice: a3 }, await workNow(n));
       const r = await api(n, '/x', b);
       if (r.status !== 'ok') throw new Error(r.error ?? r.status);
-      console.log(`${C.green}🗳 ${who}: «${a3}»${C.reset} — «${p.title}»`);
+      console.log(`${C.green}${who}: «${a3}»${C.reset} — «${p.title}»`);
       return;
     }
     throw new Error('gov list | gov propose | gov vote');
@@ -1875,7 +1875,7 @@ ${C.green}xchain${C.reset} — commands
     const list = await api(n, '/seals');
     if (!list.length) return console.log('no seals yet');
     for (const s of list.slice(-15)) {
-      console.log(`${C.green}🔏 #${s.h}${C.reset}  proposed by ${s.proposer}${s.r ? ` (round ${s.r})` : ''} · votes: ${s.voters.join(', ')} · ${new Date(s.time).toLocaleTimeString('en-GB')}`);
+      console.log(`${C.green}#${s.h}${C.reset}  proposed by ${s.proposer}${s.r ? ` (round ${s.r})` : ''} · votes: ${s.voters.join(', ')} · ${new Date(s.time).toLocaleTimeString('en-GB')}`);
       for (const x of s.xs) console.log(`     ${x}`);
     }
   },
@@ -1978,7 +1978,7 @@ ${C.green}xchain${C.reset} — commands
 async function toggle(off) {
   const n = nodeArg(rest[0], NaN);
   await api(n, '/offline', { offline: off });
-  console.log(off ? `🔌 node${n} disconnected from the network` : `🔗 node${n} comes back to the network and catches up`);
+  console.log(off ? `node${n} disconnected from the network` : `node${n} comes back to the network and catches up`);
 }
 
 const fn = commands[cmd ?? 'help'];

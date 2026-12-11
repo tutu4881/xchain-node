@@ -131,8 +131,8 @@ export class XNode extends EventEmitter {
     this.p2p.on('log', (m) => this.log(m));
     this.p2p.on('peer:up', (p) => { this.#onPeerUp(p); this.consensus.onPeerUp(p); });
     if (validatorKey) this.p2p.bindValidator(validatorKey); // peers will know this node is this very validator
-    this.p2p.on('peer:validator', (p) => this.log(`🛡 ${p.name ?? p.id} proved by signature: validator ${this.validatorName(p.validator)}`));
-    this.p2p.on('peer:down', (p, why) => this.log(`🔌 ${p.name ?? p.id} disconnected${why ? ` (${why})` : ''}`));
+    this.p2p.on('peer:validator', (p) => this.log(`${p.name ?? p.id} proved by signature: validator ${this.validatorName(p.validator)}`));
+    this.p2p.on('peer:down', (p, why) => this.log(`${p.name ?? p.id} disconnected${why ? ` (${why})` : ''}`));
     this.p2p.on('msg', (p, m) => { if (!this.consensus.handle(p, m)) this.#onMessage(p, m); });
     this.#load();
     setInterval(() => this.#expireOrphans(), 10_000).unref();
@@ -376,7 +376,7 @@ export class XNode extends EventEmitter {
     this.p2p.start();
     this.consensus.start();
     const role = this.consensus.key ? `key ${this.validatorName(this.consensus.key.pub)}` : 'no validator key';
-    this.log(`🟢 ${this.id} (${role}) listening on TCP :${this.p2p.port} · objects: ${this.pool.size} · seals: ${this.seals.length}`);
+    this.log(`${this.id} (${role}) listening on TCP :${this.p2p.port} · objects: ${this.pool.size} · seals: ${this.seals.length}`);
   }
 
   log(msg) {
@@ -388,70 +388,70 @@ export class XNode extends EventEmitter {
 
   describe(o) {
     if (!o) return '?';
-    if (isEvidence(o)) return `⚖ evidence: ${this.validatorName(offenderOf(o))} ${o.v === 2 ? 'proposed two different seals' : 'voted twice'} at height ${o.a.h}`;
-    if (isProposal(o)) return `🗳 proposal «${o.title}» from ${this.nameOf(addressOf(o.from))}${Object.keys(o.changes).length ? `: ${Object.entries(o.changes).map(([k, v]) => `${k}=${v}`).join(', ')}` : ''}${o.version ? ` · version ${o.version}` : ''}`;
-    if (isBallot(o)) return `🗳 ${this.nameOf(addressOf(o.from))} votes «${o.choice}» (${o.proposal.slice(0, 8)})`;
-    if (isGuard(o)) return `🛡 ${this.nameOf(addressOf(o.from))}: guardians ${o.guardians.map((a) => this.nameOf(a)).join(', ') || '—'}${o.guardians.length ? ` (${o.threshold} to recover)` : ''}, limit ${o.limit === null ? 'none' : xpc(o.limit) + '/day'}${o.co ? ' · signed by a guardian' : ''}`;
-    if (isRecover(o)) return `🛟 guardians (${o.sigs.length}) ask to move everything from ${this.nameOf(o.account)} to ${this.nameOf(o.to)}`;
-    if (isRCancel(o)) return `🛟✋ ${this.nameOf(addressOf(o.from))} cancels the recovery request`;
+    if (isEvidence(o)) return `evidence: ${this.validatorName(offenderOf(o))} ${o.v === 2 ? 'proposed two different seals' : 'voted twice'} at height ${o.a.h}`;
+    if (isProposal(o)) return `proposal «${o.title}» from ${this.nameOf(addressOf(o.from))}${Object.keys(o.changes).length ? `: ${Object.entries(o.changes).map(([k, v]) => `${k}=${v}`).join(', ')}` : ''}${o.version ? ` · version ${o.version}` : ''}`;
+    if (isBallot(o)) return `${this.nameOf(addressOf(o.from))} votes «${o.choice}» (${o.proposal.slice(0, 8)})`;
+    if (isGuard(o)) return `${this.nameOf(addressOf(o.from))}: guardians ${o.guardians.map((a) => this.nameOf(a)).join(', ') || '—'}${o.guardians.length ? ` (${o.threshold} to recover)` : ''}, limit ${o.limit === null ? 'none' : xpc(o.limit) + '/day'}${o.co ? ' · signed by a guardian' : ''}`;
+    if (isRecover(o)) return `guardians (${o.sigs.length}) ask to move everything from ${this.nameOf(o.account)} to ${this.nameOf(o.to)}`;
+    if (isRCancel(o)) return `${this.nameOf(addressOf(o.from))} cancels the recovery request`;
     if (isRankOp(o)) return describeRankOp(o, this.nameOf, this.finalRanks);
     if (isTokenOp(o)) {
       const who = this.nameOf(addressOf(o.from));
       const sy = (asset) => (asset === 'XPC' ? 'XPC' : this.finalTokens.tokens.get(asset)?.symbol ?? asset.slice(0, 8));
       const amt = (asset, n) => (asset === 'XPC' ? xpc(n) : `${n} ${sy(asset)}`);
-      if (o.op === 'launch') return `🚀 ${who} launches ${o.a.symbol}·${this.serviceTag(o.a.service)} «${o.a.name}»${o.a.buy ? ` and buys first for ${xpc(o.a.buy)}` : ''}`;
-      if (o.op === 'lpcfg') return `🚀 ${who} sets the fees of their launchpad: ${o.a.feeBps / 100}% (author ${o.a.authorBps / 100}% of it)`;
+      if (o.op === 'launch') return `${who} launches ${o.a.symbol}·${this.serviceTag(o.a.service)} «${o.a.name}»${o.a.buy ? ` and buys first for ${xpc(o.a.buy)}` : ''}`;
+      if (o.op === 'lpcfg') return `${who} sets the fees of their launchpad: ${o.a.feeBps / 100}% (author ${o.a.authorBps / 100}% of it)`;
       if (o.op === 'buy' || o.op === 'sell' || o.op === 'swap') {
         const lab = this.tokenLabel(this.finalTokens.tokens.get(o.a.id)) ?? o.a.id.slice(0, 8);
-        if (o.op === 'buy') return `🚀 ${who} buys ${lab} for up to ${xpc(o.a.xpc)}`;
-        if (o.op === 'sell') return `🚀 ${who} sells ${o.a.amount / 1e6} ${lab}`;
-        return `🚀 ${who} swaps ${o.a.give === 'XPC' ? xpc(o.a.amount) : `${o.a.amount / 1e6} ${lab}`} in the ${lab} pool`;
+        if (o.op === 'buy') return `${who} buys ${lab} for up to ${xpc(o.a.xpc)}`;
+        if (o.op === 'sell') return `${who} sells ${o.a.amount / 1e6} ${lab}`;
+        return `${who} swaps ${o.a.give === 'XPC' ? xpc(o.a.amount) : `${o.a.amount / 1e6} ${lab}`} in the ${lab} pool`;
       }
-      if (o.op === 'retire') return `🪙 ${who} retires ${this.tokenLabel(this.finalTokens.tokens.get(o.a.id)) ?? o.a.id.slice(0, 8)} (deposit back)`;
-      if (o.op === 'lpclose') return `🚀 ${who} closes their launchpad (deposit back)`;
-      if (o.op === 'relay') return o.a.url ? `✉ ${who} runs a messenger relay at ${o.a.url}` : `✉ ${who} closes their messenger relay (deposit back)`;
-      if (o.op === 'split') return `👥 ${who} opens a shared payment of ${xpc(o.a.goal)} to ${this.nameOf(o.a.to)}${o.a.parts ? ` from ${o.a.parts.length} payers` : ' (anyone can chip in)'}${o.a.memo ? ` «${o.a.memo}»` : ''}`;
-      if (o.op === 'chip') return `👥 ${who} pays ${xpc(o.a.amount)} into a shared payment`;
-      if (o.op === 'unsplit') return `👥 ${who} cancels a shared payment (everyone is refunded)`;
-      if (o.op === 'offer') return `🔁 ${who} offers ${amt(o.a.give, o.a.giveAmount)} for ${amt(o.a.want, o.a.wantAmount)}${o.a.to ? ` (to ${this.nameOf(o.a.to)})` : ''}`;
+      if (o.op === 'retire') return `${who} retires ${this.tokenLabel(this.finalTokens.tokens.get(o.a.id)) ?? o.a.id.slice(0, 8)} (deposit back)`;
+      if (o.op === 'lpclose') return `${who} closes their launchpad (deposit back)`;
+      if (o.op === 'relay') return o.a.url ? `${who} runs a messenger relay at ${o.a.url}` : `${who} closes their messenger relay (deposit back)`;
+      if (o.op === 'split') return `${who} opens a shared payment of ${xpc(o.a.goal)} to ${this.nameOf(o.a.to)}${o.a.parts ? ` from ${o.a.parts.length} payers` : ' (anyone can chip in)'}${o.a.memo ? ` «${o.a.memo}»` : ''}`;
+      if (o.op === 'chip') return `${who} pays ${xpc(o.a.amount)} into a shared payment`;
+      if (o.op === 'unsplit') return `${who} cancels a shared payment (everyone is refunded)`;
+      if (o.op === 'offer') return `${who} offers ${amt(o.a.give, o.a.giveAmount)} for ${amt(o.a.want, o.a.wantAmount)}${o.a.to ? ` (to ${this.nameOf(o.a.to)})` : ''}`;
       if (o.op === 'take' || o.op === 'cancel') {
         const x = offersOf(this.finalTokens).get(o.a.id);
         const what = x ? `${amt(x.give, x.giveAmount)} ⇄ ${amt(x.want, x.wantAmount)}` : o.a.id.slice(0, 8);
-        return `🔁 ${who} ${o.op === 'take' ? 'takes' : 'cancels'} the offer ${what}`;
+        return `${who} ${o.op === 'take' ? 'takes' : 'cancels'} the offer ${what}`;
       }
       const sym = o.op === 'create' ? (o.a.service ? `${o.a.symbol}·${this.serviceTag(o.a.service)}` : o.a.symbol) : this.tokenLabel(this.finalTokens.tokens.get(o.a.id)) ?? o.a.id.slice(0, 8);
-      return `🪙 ${who} ${{ create: `creates ${sym} «${o.a.name}» (${o.a.supply})`, mint: `mints ${o.a.amount} ${sym} → ${this.nameOf(o.a.to)}`, send: `${o.a.amount} ${sym} → ${this.nameOf(o.a.to)}${o.a.memo ? ` · «${o.a.memo}»` : ''}`, burn: `burns ${o.a.amount} ${sym}`, freeze: `turns off minting of ${sym}` }[o.op]}`;
+      return `${who} ${{ create: `creates ${sym} «${o.a.name}» (${o.a.supply})`, mint: `mints ${o.a.amount} ${sym} → ${this.nameOf(o.a.to)}`, send: `${o.a.amount} ${sym} → ${this.nameOf(o.a.to)}${o.a.memo ? ` · «${o.a.memo}»` : ''}`, burn: `burns ${o.a.amount} ${sym}`, freeze: `turns off minting of ${sym}` }[o.op]}`;
     }
-    if (isRandOp(o)) return `🎲 ${this.nameOf(addressOf(o.from))} ${o.op === 'commit' ? `commits a secret${o.a.note ? ` for «${o.a.note}»` : ''}` : `reveals secret ${o.a.id.slice(0, 8)}`}`;
+    if (isRandOp(o)) return `${this.nameOf(addressOf(o.from))} ${o.op === 'commit' ? `commits a secret${o.a.note ? ` for «${o.a.note}»` : ''}` : `reveals secret ${o.a.id.slice(0, 8)}`}`;
     if (isEscrow(o)) {
       const who = this.nameOf(addressOf(o.from));
-      if (o.op === 'lock') return `🔐 ${who} locks ${xpc(o.a.amount)} for ${this.nameOf(o.a.to)} under hash ${o.a.hash.slice(0, 8)}…`;
-      if (o.op === 'unlock') return `🔓 ${who} unlocks ${o.a.id.slice(0, 8)} with the secret`;
-      if (o.op === 'vault') return `🏦 ${who} creates vault «${o.a.name}» (${o.a.threshold} of ${o.a.members.length})`;
-      if (o.op === 'deposit') return `🏦 ${who} deposits ${xpc(o.a.amount)} into vault ${o.a.id.slice(0, 8)}`;
-      if (o.op === 'spend') return `🏦 ${who} proposes paying ${xpc(o.a.amount)} to ${this.nameOf(o.a.to)} from vault ${o.a.id.slice(0, 8)}`;
-      if (o.op === 'sub') return `🔁 ${who} subscribes ${this.nameOf(o.a.to)}: ${xpc(o.a.amount)} every ${fmtDuration(o.a.period)}${o.a.count ? `, ${o.a.count} times` : ''}`;
-      if (o.op === 'collect' || o.op === 'unsub') return `🔁 ${who} ${o.op === 'collect' ? 'collects' : 'ends'} subscription ${o.a.id.slice(0, 8)}`;
-      if (o.op === 'later') return `⏰ ${who} schedules ${xpc(o.a.amount)} to ${this.nameOf(o.a.to)} for ${new Date(o.a.at).toISOString().slice(0, 16).replace('T', ' ')}`;
-      if (o.op === 'recall') return `⏰ ${who} calls back scheduled payment ${o.a.id.slice(0, 8)}`;
-      if (o.op === 'approve' || o.op === 'revoke') return `🏦 ${who} ${o.op === 'approve' ? 'approves' : 'withdraws'} vault payment ${o.a.id.slice(0, 8)}`;
-      if (o.op === 'open') return `🤝 ${who} opens a deal with ${this.nameOf(o.a.to)} for ${xpc(o.a.amount)}${o.a.arbiter ? ` (arbiter ${this.nameOf(o.a.arbiter)})` : ''}${o.a.memo ? ` «${o.a.memo}»` : ''}`;
+      if (o.op === 'lock') return `${who} locks ${xpc(o.a.amount)} for ${this.nameOf(o.a.to)} under hash ${o.a.hash.slice(0, 8)}…`;
+      if (o.op === 'unlock') return `${who} unlocks ${o.a.id.slice(0, 8)} with the secret`;
+      if (o.op === 'vault') return `${who} creates vault «${o.a.name}» (${o.a.threshold} of ${o.a.members.length})`;
+      if (o.op === 'deposit') return `${who} deposits ${xpc(o.a.amount)} into vault ${o.a.id.slice(0, 8)}`;
+      if (o.op === 'spend') return `${who} proposes paying ${xpc(o.a.amount)} to ${this.nameOf(o.a.to)} from vault ${o.a.id.slice(0, 8)}`;
+      if (o.op === 'sub') return `${who} subscribes ${this.nameOf(o.a.to)}: ${xpc(o.a.amount)} every ${fmtDuration(o.a.period)}${o.a.count ? `, ${o.a.count} times` : ''}`;
+      if (o.op === 'collect' || o.op === 'unsub') return `${who} ${o.op === 'collect' ? 'collects' : 'ends'} subscription ${o.a.id.slice(0, 8)}`;
+      if (o.op === 'later') return `${who} schedules ${xpc(o.a.amount)} to ${this.nameOf(o.a.to)} for ${new Date(o.a.at).toISOString().slice(0, 16).replace('T', ' ')}`;
+      if (o.op === 'recall') return `${who} calls back scheduled payment ${o.a.id.slice(0, 8)}`;
+      if (o.op === 'approve' || o.op === 'revoke') return `${who} ${o.op === 'approve' ? 'approves' : 'withdraws'} vault payment ${o.a.id.slice(0, 8)}`;
+      if (o.op === 'open') return `${who} opens a deal with ${this.nameOf(o.a.to)} for ${xpc(o.a.amount)}${o.a.arbiter ? ` (arbiter ${this.nameOf(o.a.arbiter)})` : ''}${o.a.memo ? ` «${o.a.memo}»` : ''}`;
       const what = { release: 'releases the money to the seller', refund: 'refunds the buyer', ship: `marks «shipped»${o.a.note ? ` (${o.a.note})` : ''}`, dispute: `opens a dispute${o.a.note ? `: ${o.a.note}` : ''}`, claim: 'claims the money after the buyer stayed silent' }[o.op];
-      return `🤝 ${who} ${what} in deal ${o.a.id.slice(0, 8)}`;
+      return `${who} ${what} in deal ${o.a.id.slice(0, 8)}`;
     }
-    if (isProfile(o)) return `🪪 profile ${this.nameOf(addressOf(o.from))}${o.name ? ` «${o.name}»` : ''}, version ${o.n}`;
-    if (o.nick?.op === 'claim') return `🏷 ${this.nameOf(senderOf(o))} claims @${o.nick.name} (fee ${xpc(count(outputsOf(o)))} to the network wallet)`;
-    if (o.nick?.op === 'buy') return `🏷 ${this.nameOf(senderOf(o))} buys @${o.nick.name} from ${this.nameOf(o.to)} for ${xpc(o.nick.price)}${o.nick.give ? ` + their @${o.nick.give}` : ''}`;
-    if (o.co) return `${this.describe({ ...o, co: null })} · ✍ second signature ${this.nameOf(addressOf(o.co.by))}`;
-    if (o.mint) return `🎁 reward ${this.nameOf(o.to)} ${xpc(count(o.ranges))} (seal #${o.h})`;
+    if (isProfile(o)) return `profile ${this.nameOf(addressOf(o.from))}${o.name ? ` «${o.name}»` : ''}, version ${o.n}`;
+    if (o.nick?.op === 'claim') return `${this.nameOf(senderOf(o))} claims @${o.nick.name} (fee ${xpc(count(outputsOf(o)))} to the network wallet)`;
+    if (o.nick?.op === 'buy') return `${this.nameOf(senderOf(o))} buys @${o.nick.name} from ${this.nameOf(o.to)} for ${xpc(o.nick.price)}${o.nick.give ? ` + their @${o.nick.give}` : ''}`;
+    if (o.co) return `${this.describe({ ...o, co: null })} · second signature ${this.nameOf(addressOf(o.co.by))}`;
+    if (o.mint) return `reward ${this.nameOf(o.to)} ${xpc(count(o.ranges))} (seal #${o.h})`;
     if (isUndo(o)) {
       const t = this.pool.get(o.target);
       return `↩ undo: ${t ? this.describe(t) : o.target.slice(0, 8)}`;
     }
     const who = this.nameOf(senderOf(o));
-    if (o.lock) return `🔒 ${who} stakes ${xpc(count(outputsOf(o)))} on ${this.validatorName(o.lock)}`;
+    if (o.lock) return `${who} stakes ${xpc(count(outputsOf(o)))} on ${this.validatorName(o.lock)}`;
     const fromLocked = o.moves.some((m) => this.pool.get(m.parent)?.lock);
-    if (fromLocked && o.to === senderOf(o)) return `🔓 ${who} unstakes ${xpc(count(outputsOf(o)))}`;
+    if (fromLocked && o.to === senderOf(o)) return `${who} unstakes ${xpc(count(outputsOf(o)))}`;
     return `${who} → ${this.nameOf(o.to)} ${xpc(count(outputsOf(o)))}${o.memo ? ` · «${o.memo}»` : ''}`;
   }
 
@@ -557,7 +557,7 @@ export class XNode extends EventEmitter {
 
   setOnline(on) {
     this.p2p.setOnline(on);
-    this.log(on ? '🔗 back online' : '🔌 disconnected from the network');
+    this.log(on ? 'back online' : 'disconnected from the network');
   }
 
   #parentsOf(x) {
@@ -590,7 +590,7 @@ export class XNode extends EventEmitter {
         const need = this.requiredBits(now) + (o.nick?.op === 'claim' ? xWork(o, 0, this.nickRules) : 0);
         const got = zeroBits(workHash(id, o.i));
         if (got < need) {
-          if (!from) this.log(`🏋 ${src}: not enough work (${got} bits, ${need} needed now): the network is busy`);
+          if (!from) this.log(`${src}: not enough work (${got} bits, ${need} needed now): the network is busy`);
           return { status: 'rejected', error: `not enough work: ${got} bits, the network asks for ${need} now (GET /work)`, need };
         }
       }
@@ -718,7 +718,7 @@ export class XNode extends EventEmitter {
       if (p.net !== this.net) bad('profile from another network');
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected profile ${src}: ${e.message}`);
+      this.log(`✗ rejected profile ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (!this.loading && !this.asked.has(p.z)) { // asked for = part of a seal being checked: its seal proves it
@@ -728,7 +728,7 @@ export class XNode extends EventEmitter {
       if (mp) return { status: 'rejected', error: mp };
     }
     this.#admit(p, from);
-    this.log(`🪪 ${src}: ${this.describe(p)}`);
+    this.log(`${src}: ${this.describe(p)}`);
     return { status: 'ok' };
   }
 
@@ -740,7 +740,7 @@ export class XNode extends EventEmitter {
       else checkRCancel(o, this.config.work);
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected ${src}: ${e.message}`);
+      this.log(`✗ rejected ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (!this.loading && !this.asked.has(o.z)) {
@@ -810,7 +810,7 @@ export class XNode extends EventEmitter {
       checkRankOp(o, this.config.work);
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected ${src}: ${e.message}`);
+      this.log(`✗ rejected ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (!this.loading && !this.asked.has(o.z)) {
@@ -843,7 +843,7 @@ export class XNode extends EventEmitter {
       checkEscrowOp(o, this.config.work);
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected ${src}: ${e.message}`);
+      this.log(`✗ rejected ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (!this.loading && !this.asked.has(o.z)) {
@@ -862,7 +862,7 @@ export class XNode extends EventEmitter {
       check(o, this.config.work);
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected ${src}: ${e.message}`);
+      this.log(`✗ rejected ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (!this.loading && !this.asked.has(o.z)) {
@@ -1182,7 +1182,7 @@ export class XNode extends EventEmitter {
       else checkBallot(o, this.config.work);
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected ${src}: ${e.message}`);
+      this.log(`✗ rejected ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (!this.loading && !this.asked.has(o.z)) {
@@ -1299,7 +1299,7 @@ export class XNode extends EventEmitter {
       info = this.loading ? { voter: offenderOf(ev), h: evidenceHeight(ev) } : checkEvidence(ev, this.#evidenceCtx);
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected evidence ${src}: ${e.message}`);
+      this.log(`✗ rejected evidence ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     if (this.isJailed(info.voter)) return { status: 'known' };
@@ -1307,7 +1307,7 @@ export class XNode extends EventEmitter {
     const at = this.seals[info.h - 1]?.seal.time;
     if (!this.loading && at && at < Date.now() - 2 * this.rules.epochMs) return { status: 'rejected', error: 'the evidence is too old (older than 2 epochs)' };
     this.#admit(ev, from);
-    this.log(`⚖ ${src}: ${this.validatorName(info.voter)} ${ev.v === 2 ? 'proposed two different seals' : 'voted twice'} at height ${info.h}: the evidence goes into a seal`);
+    this.log(`${src}: ${this.validatorName(info.voter)} ${ev.v === 2 ? 'proposed two different seals' : 'voted twice'} at height ${info.h}: the evidence goes into a seal`);
     return { status: 'ok' };
   }
 
@@ -1323,14 +1323,14 @@ export class XNode extends EventEmitter {
     // A nick action that can no longer happen (the nick is taken, the seller sold to someone else…) — the whole X is not taken.
     const nickIssue = !this.loading && !this.asked.has(id) && x && typeof x === 'object' && x.nick && typeof x.nick === 'object' ? this.nickProblem(x) : null;
     if (nickIssue) {
-      if (!from) this.log(`🏷❌ ${src}: ${nickIssue}`);
+      if (!from) this.log(`✗ ${src}: ${nickIssue}`);
       return { status: 'rejected', error: nickIssue };
     }
     if (!this.loading && !this.asked.has(id) && x && typeof x === 'object' && typeof x.from === 'string' && Array.isArray(x.moves) && typeof x.to === 'string') {
       let lim = null;
       try { lim = this.limitProblem(x, Date.now()); } catch { /* a damaged X — the check below rejects it */ }
       if (lim) {
-        if (!from) this.log(`🛡 ${src}: ${lim}`);
+        if (!from) this.log(`${src}: ${lim}`);
         return { status: 'rejected', error: lim };
       }
     }
@@ -1345,7 +1345,7 @@ export class XNode extends EventEmitter {
       const recent = (this.rate.get(key) ?? []).filter((t) => now - t < 1000);
       if (recent.length >= this.rules.ratePerSec) {
         this.rate.set(key, recent);
-        if (!from) this.log(`🚦 ${src}: too many transfers from one address (> ${this.rules.ratePerSec}/s)`);
+        if (!from) this.log(`${src}: too many transfers from one address (> ${this.rules.ratePerSec}/s)`);
         return { status: 'rejected', error: `too many transfers: at most ${this.rules.ratePerSec} per second from one address` };
       }
       recent.push(now);
@@ -1364,21 +1364,21 @@ export class XNode extends EventEmitter {
         this.#rebuild();
         const why = this.dead.get(id);
         this.log(why
-          ? `${why === 'cancelled' ? '↩' : '🚫'} ${src}: ${this.describe(x)} — builds on a ${why === 'cancelled' ? 'cancelled' : 'rejected'} action`
-          : `⏸ ${src}: ${this.describe(x)} — its parent is in conflict, waiting for a seal`);
+          ? `${why === 'cancelled' ? '↩' : ''} ${src}: ${this.describe(x)} — builds on a ${why === 'cancelled' ? 'cancelled' : 'rejected'} action`
+          : `${src}: ${this.describe(x)} — its parent is in conflict, waiting for a seal`);
         return { status: why ?? 'blocked' };
       }
       if (e.kind === 'conflict') {
         const lost = this.final.xs.has(e.existing);
         if (lost) this.dead.set(id, 'rejected');
         this.log(lost
-          ? `🚫 ${src}: ${this.describe(x)} — conflicts with a sealed action, rejected`
-          : `⚔ conflict ${src}: ${this.describe(x)} — ${e.message}`);
+          ? `${src}: ${this.describe(x)} — conflicts with a sealed action, rejected`
+          : `conflict ${src}: ${this.describe(x)} — ${e.message}`);
         this.#admit(x, from);
         return { status: lost ? 'rejected' : 'conflict', error: e.message };
       }
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected ${src}: ${e.message}`);
+      this.log(`✗ rejected ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     const hold = x.hold ? ` · undo window ${Math.round(x.hold / 1000)} s` : ' · instant';
@@ -1393,13 +1393,13 @@ export class XNode extends EventEmitter {
       if (u.net !== this.net) bad('undo from another network');
     } catch (e) {
       if (from) this.p2p.strike(from, e.message);
-      this.log(`❌ rejected undo ${src}: ${e.message}`);
+      this.log(`✗ rejected undo ${src}: ${e.message}`);
       return { status: 'invalid', error: e.message };
     }
     const target = this.pool.get(u.target);
     if (!target) return this.#addOrphan(u, from, src, [u.target]);
     const refuse = (msg, status = 'rejected') => {
-      this.log(`↩❌ ${src}: not undone ${this.describe(target)} — ${msg}`);
+      this.log(`↩✗ ${src}: not undone ${this.describe(target)} — ${msg}`);
       return { status, error: msg };
     };
     if (isUndo(target) || target.from !== u.from) {
@@ -1449,7 +1449,7 @@ export class XNode extends EventEmitter {
   #addOrphan(o, from, src, unknown) {
     if (this.orphans.size >= MAX_ORPHANS) this.orphans.delete(this.orphans.keys().next().value);
     this.orphans.set(o.z, { x: o, from: from?.id ?? null, waiting: new Set(unknown), t: Date.now() });
-    this.log(`🧩 orphan ${src}: ${isUndo(o) ? 'undo of an unknown transfer' : this.describe(o)} — waiting for parents: ${unknown.length}`);
+    this.log(`orphan ${src}: ${isUndo(o) ? 'undo of an unknown transfer' : this.describe(o)} — waiting for parents: ${unknown.length}`);
     const ask = { t: 'GET', ids: unknown };
     if (from && !from.dropped) this.p2p.send(from, ask);
     else this.p2p.broadcast(ask);
@@ -1460,7 +1460,7 @@ export class XNode extends EventEmitter {
     for (const [oid, o] of this.orphans) {
       if (!o.waiting.delete(id) || o.waiting.size > 0) continue;
       this.orphans.delete(oid);
-      this.log('🧩 orphan got its parents');
+      this.log('orphan got its parents');
       this.receive(o.x, o.from ? this.p2p.peers.get(o.from) ?? null : null, 'orphan');
     }
   }
@@ -1489,7 +1489,7 @@ export class XNode extends EventEmitter {
     for (const [id, o] of this.orphans) {
       if (now - o.t > ORPHAN_TTL) {
         this.orphans.delete(id);
-        this.log(`🧩 orphan ${id.slice(0, 8)} never got its parents: removed`);
+        this.log(`orphan ${id.slice(0, 8)} never got its parents: removed`);
       }
     }
   }
@@ -1930,35 +1930,35 @@ export class XNode extends EventEmitter {
     const tw = set.reduce((s, v) => s + v.weight, 0);
     const parts = [`${kinds.X} X`, kinds.undo && `${kinds.undo} undos`, kinds.ev && `${kinds.ev} evidence`, kinds.pr && `${kinds.pr} profiles`].filter(Boolean).join(' + ');
     const gifts = seal.mint.outs.map((o) => `${this.nameOf(o.to)} ${xpc(count(o.ranges))}`).join(', ') || '—';
-    this.log(`🔏 seal #${seal.h}: ${seal.xs.length ? parts : 'empty (heartbeat)'} · weight ${xpc(w, { ticker: false })}/${xpc(tw)} · by ${this.validatorName(seal.proposer)} · 🎁 ${gifts}${res.fees ? ` (incl. sale fees ${xpc(res.fees)})` : ''}`);
+    this.log(`seal #${seal.h}: ${seal.xs.length ? parts : 'empty (heartbeat)'} · weight ${xpc(w, { ticker: false })}/${xpc(tw)} · by ${this.validatorName(seal.proposer)} · ${gifts}${res.fees ? ` (incl. sale fees ${xpc(res.fees)})` : ''}`);
     for (const z of res.gov.decided) {
       const r = this.finalProposals.get(z);
       const pct = (n) => (r.result.total ? Math.round((n * 100) / r.result.total) : 0);
-      this.log(`🗳 RESULT «${r.p.title}»: yes ${pct(r.result.yes)}%, no ${pct(r.result.no)}%, abstain ${pct(r.result.abstain)}% of stake — ${r.status === 'rejected' ? (r.result.quorum ? 'not passed' : 'not passed: no quorum') : r.status === 'accepted' ? 'passed (poll)' : `passed, switches on in ${fmtDuration(this.rules.activationDelayMs)}`}`);
+      this.log(`RESULT «${r.p.title}»: yes ${pct(r.result.yes)}%, no ${pct(r.result.no)}%, abstain ${pct(r.result.abstain)}% of stake — ${r.status === 'rejected' ? (r.result.quorum ? 'not passed' : 'not passed: no quorum') : r.status === 'accepted' ? 'passed (poll)' : `passed, switches on in ${fmtDuration(this.rules.activationDelayMs)}`}`);
     }
     for (const z of res.gov.activate) {
       const r = this.finalProposals.get(z);
       const ch = Object.fromEntries(Object.entries(r.p.changes).filter(([k]) => CHANGEABLE[k]));
       this.rules = { ...this.rules, ...ch };
       if (r.p.version !== null) this.netVersion = Math.max(this.netVersion, r.p.version);
-      this.log(`🗳 SWITCHED ON «${r.p.title}»${Object.keys(ch).length ? `: ${Object.entries(ch).map(([k, v]) => `${k} = ${v}`).join(', ')}` : ''}${r.p.version ? ` · the network is now on protocol version ${this.netVersion}` : ''}`);
+      this.log(`SWITCHED ON «${r.p.title}»${Object.keys(ch).length ? `: ${Object.entries(ch).map(([k, v]) => `${k} = ${v}`).join(', ')}` : ''}${r.p.version ? ` · the network is now on protocol version ${this.netVersion}` : ''}`);
       if (this.netVersion > PROTOCOL_VERSION && !this.outdated) {
         this.outdated = true;
-        this.log(`⛔ the network moved to protocol version ${this.netVersion}, but this node knows only ${PROTOCOL_VERSION}: no more sealing or accepting seals. Update the node.`);
+        this.log(`the network moved to protocol version ${this.netVersion}, but this node knows only ${PROTOCOL_VERSION}: no more sealing or accepting seals. Update the node.`);
       }
     }
     for (const p of res.payouts) {
-      if (p.kind === 'swap') { this.log(`🔁 SWAP ${p.id.slice(0, 8)}: ${xpc(p.amount)} → ${this.nameOf(p.to)}`); continue; }
-      if (p.kind?.startsWith('launch-')) { this.log(`🚀 ${this.tokenLabel(this.finalTokens.tokens.get(p.id)) ?? p.id.slice(0, 8)} ${p.kind.slice(7)}: ${xpc(p.amount)} → ${this.nameOf(p.to)}`); continue; }
-      if (p.kind === 'token-fee') { this.log(`🪙 token creation fee ${this.finalTokens.tokens.get(p.id)?.symbol ?? p.id}: ${xpc(p.amount)} → network wallet`); continue; }
-      if (p.kind) { this.log(`💸 ${p.kind} ${p.id.slice(0, 8)}: ${xpc(p.amount)} → ${this.nameOf(p.to)}`); continue; }
+      if (p.kind === 'swap') { this.log(`SWAP ${p.id.slice(0, 8)}: ${xpc(p.amount)} → ${this.nameOf(p.to)}`); continue; }
+      if (p.kind?.startsWith('launch-')) { this.log(`${this.tokenLabel(this.finalTokens.tokens.get(p.id)) ?? p.id.slice(0, 8)} ${p.kind.slice(7)}: ${xpc(p.amount)} → ${this.nameOf(p.to)}`); continue; }
+      if (p.kind === 'token-fee') { this.log(`token creation fee ${this.finalTokens.tokens.get(p.id)?.symbol ?? p.id}: ${xpc(p.amount)} → network wallet`); continue; }
+      if (p.kind) { this.log(`${p.kind} ${p.id.slice(0, 8)}: ${xpc(p.amount)} → ${this.nameOf(p.to)}`); continue; }
       const e = this.finalEscrows.get(p.id);
-      this.log(`🤝 DEAL ${p.id.slice(0, 8)}: ${xpc(p.amount)} → ${this.nameOf(p.to)} (${e?.status === 'released' ? 'to the seller' : 'back to the buyer'})`);
+      this.log(`DEAL ${p.id.slice(0, 8)}: ${xpc(p.amount)} → ${this.nameOf(p.to)} (${e?.status === 'released' ? 'to the seller' : 'back to the buyer'})`);
     }
-    for (const r of res.recs) this.log(`🛟 RECOVERY: ${this.nameOf(r.account)} → ${this.nameOf(r.to)} — moved ${xpc(r.moved)}${r.nick ? ` and nick @${r.nick}` : ''}`);
-    for (const s of res.slashes) this.log(`⚖ PENALTY: ${this.validatorName(s.voter)} — burned ${xpc(s.burned)} of stake, out for ${fmtDuration(this.rules.jailMs)}`);
+    for (const r of res.recs) this.log(`RECOVERY: ${this.nameOf(r.account)} → ${this.nameOf(r.to)} — moved ${xpc(r.moved)}${r.nick ? ` and nick @${r.nick}` : ''}`);
+    for (const s of res.slashes) this.log(`PENALTY: ${this.validatorName(s.voter)} — burned ${xpc(s.burned)} of stake, out for ${fmtDuration(this.rules.jailMs)}`);
     for (const { id, why } of changed) {
-      if (why === 'rejected') this.log(`🚫 the seal rejected: ${this.describe(this.pool.get(id))}`);
+      if (why === 'rejected') this.log(`the seal rejected: ${this.describe(this.pool.get(id))}`);
     }
     if (seal.next) {
       this.epochEnds.push(seal.h);
@@ -1968,7 +1968,7 @@ export class XNode extends EventEmitter {
       this.epochStart = seal.time;
       const list = seal.next.map((v) => `${this.validatorName(v.pub)}:${xpc(v.weight, { ticker: false })} (${res.comm.get(v.pub)}%)`).join(', ');
       const bench = res.benched.filter((p) => !this.isJailed(p, seal.time)).map((p) => this.validatorName(p));
-      this.log(`👑 epoch ${e} (from seal #${seal.h + 1}, for ${fmtDuration(this.rules.epochMs)}): validators ${list}${bench.length ? ` · sitting out for downtime: ${bench.join(', ')}` : ''}`);
+      this.log(`epoch ${e} (from seal #${seal.h + 1}, for ${fmtDuration(this.rules.epochMs)}): validators ${list}${bench.length ? ` · sitting out for downtime: ${bench.join(', ')}` : ''}`);
     }
     if (!this.loading) { clearTimeout(this.saveTimer); this.saveTimer = null; this.saveNow(); } // a seal goes to disk at once
     if (!this.loading && this.snapshots && this.seals.length - this.lastSnapAt >= SNAP_EVERY) this.snapshotNow();
@@ -2036,7 +2036,7 @@ export class XNode extends EventEmitter {
   // ───────────── network ─────────────
 
   #onPeerUp(peer) {
-    this.log(`🔗 connected to ${peer.name} (${peer.addr ?? peer.ip}) 🔒`);
+    this.log(`connected to ${peer.name} (${peer.addr ?? peer.ip}) `);
     const ids = [...this.pool.keys()];
     for (let k = 0; k < ids.length; k += MAX_IDS) this.p2p.send(peer, { t: 'INV', ids: ids.slice(k, k + MAX_IDS) });
   }
@@ -2050,7 +2050,7 @@ export class XNode extends EventEmitter {
         if (!Array.isArray(m.ids)) return this.p2p.strike(peer, 'bad INV');
         const want = m.ids.slice(0, MAX_IDS).filter((id) => isHash(id) && id !== this.net && !this.pool.has(id) && !this.orphans.has(id));
         if (want.length) {
-          this.log(`🔄 ${peer.name ?? peer.id} has ${want.length} objects I lack: requesting`);
+          this.log(`${peer.name ?? peer.id} has ${want.length} objects I lack: requesting`);
           this.p2p.send(peer, { t: 'GET', ids: want });
         }
         return;
@@ -2107,9 +2107,9 @@ export class XNode extends EventEmitter {
     try {
       const r = writeSnapshot(this, this.store.snapPath);
       this.lastSnapAt = r.h;
-      this.log(`📸 checkpoint at seal #${r.h} (${Math.round(r.bytes / 1024)} KB)`);
+      this.log(`checkpoint at seal #${r.h} (${Math.round(r.bytes / 1024)} KB)`);
       return r;
-    } catch (e) { this.log(`⚠ checkpoint not written: ${e.message}`); return null; }
+    } catch (e) { this.log(`checkpoint not written: ${e.message}`); return null; }
   }
 
   stateDigest() { return stateDigest(this); }
@@ -2125,7 +2125,7 @@ export class XNode extends EventEmitter {
     this.sealPos = pos;
     for (let i = 0; i < n; i++) if (!keep(i, this.seals[i].seal) && this.seals[i].votes) this.seals[i] = { seal: this.seals[i].seal, votes: null };
     const after = pos.length ? pos[pos.length - 1].off + pos[pos.length - 1].len + 1 : 0;
-    this.log(`🗜 seal journal rewritten${before ? `: ${Math.round(before / 1048576)} → ${Math.round(after / 1048576)} MB` : ''}${recent === null ? '' : ` (votes kept for the last ${recent} seals and epoch changes)`}`);
+    this.log(`seal journal rewritten${before ? `: ${Math.round(before / 1048576)} → ${Math.round(after / 1048576)} MB` : ''}${recent === null ? '' : ` (votes kept for the last ${recent} seals and epoch changes)`}`);
     return { before, after };
   }
 
@@ -2147,7 +2147,7 @@ export class XNode extends EventEmitter {
       const dropOther = (isProfile(o) || isGuardKind(o) || isGovKind(o) || isRankOp(o) || isEscrow(o) || isTokenOp(o) || isRandOp(o)) && !this.finalProfileIds.has(id) && !this.finalGuardIds.has(id) && !this.finalGovIds.has(id) && !this.finalRankIds.has(id) && !this.finalEscrowIds.has(id) && !this.finalTokenIds.has(id) && !this.finalRandIds.has(id) && (this.stateOf(id) !== 'accepted' || (isRankOp(o) && this.rankProblem(o) !== null) || (isEscrow(o) && this.escrowProblem(o) !== null) || (isTokenOp(o) && this.tokenProblem(o) !== null) || (isRandOp(o) && this.randProblem(o) !== null));
       if (dropX || dropOther) { this.pool.delete(id); this.firstSeen.delete(id); this.dead.delete(id); n++; }
     }
-    if (n) { this.log(`🧹 removed ${n} rejected objects`); this.#save(); }
+    if (n) { this.log(`removed ${n} rejected objects`); this.#save(); }
   }
 
   #load() {
@@ -2181,7 +2181,7 @@ export class XNode extends EventEmitter {
           if (r.error) break;
           if (++k === snap.h) { match = sealKey(r.entry.seal) === snap.seal; break; }
         }
-        if (!match) { this.loadWarning = '⚠ the checkpoint does not match the journal: checking the whole history'; snap = null; }
+        if (!match) { this.loadWarning = 'the checkpoint does not match the journal: checking the whole history'; snap = null; }
       }
       // 2) Pool. Objects already final according to the checkpoint are put in without a repeat check (our own journal, written after checking).
       const trusted = snap ? finalIdsOf(snap) : null;
@@ -2248,15 +2248,15 @@ export class XNode extends EventEmitter {
       // this node signs nothing at those heights — signing something else there is what forks the chain.
       if (holdTop > this.seals.length) this.holdUntil = holdTop;
       this.strays = strays;
-      if (stopped) this.loadWarning = `⚠ loading from disk stopped at ${stopped}: the rest comes from peers${this.holdUntil ? ` (not signing up to #${this.holdUntil}: my journal already has those seals)` : ''}`;
-      this.loadSummary = `💾 from journals in ${((Date.now() - t0) / 1000).toFixed(1)} s: objects ${this.pool.size}, seals ${this.seals.length}${snap ? ` (from checkpoint #${snap.h}, applied ${applied})` : ''}${strays ? ` · skipped ${strays} lines of another branch` : ''}`;
+      if (stopped) this.loadWarning = `loading from disk stopped at ${stopped}: the rest comes from peers${this.holdUntil ? ` (not signing up to #${this.holdUntil}: my journal already has those seals)` : ''}`;
+      this.loadSummary = `from journals in ${((Date.now() - t0) / 1000).toFixed(1)} s: objects ${this.pool.size}, seals ${this.seals.length}${snap ? ` (from checkpoint #${snap.h}, applied ${applied})` : ''}${strays ? ` · skipped ${strays} lines of another branch` : ''}`;
     } finally {
       this.loading = false;
     }
     // Old uncompressed lines — rewrite once; a non-archive node also drops old votes.
     if (this.seals.length && ((!stopped && (this.store.plain > 0 || this.keepRecentVotes !== null)) || (this.strays && !this.holdUntil))) {
       try { const c = this.compactNow(); if (c) this.loadSummary += ` · journal ${Math.round((c.before ?? 0) / 1048576)} → ${Math.round(c.after / 1048576)} MB`; }
-      catch (e) { this.loadWarning = `⚠ journal not rewritten: ${e.message}`; }
+      catch (e) { this.loadWarning = `journal not rewritten: ${e.message}`; }
     }
     if (!stopped && this.snapshots && this.seals.length - this.lastSnapAt >= SNAP_EVERY) this.snapshotNow();
   }
@@ -2264,7 +2264,7 @@ export class XNode extends EventEmitter {
   // Old format (one JSON) — load it and move it into journals.
   #loadLegacy() {
     let data;
-    try { data = JSON.parse(readFileSync(this.file, 'utf8')); } catch (e) { return this.log(`⚠ the node file is damaged: ${e.message}`); }
+    try { data = JSON.parse(readFileSync(this.file, 'utf8')); } catch (e) { return this.log(`the node file is damaged: ${e.message}`); }
     this.loading = true;
     let stopped = null;
     try {
@@ -2277,7 +2277,7 @@ export class XNode extends EventEmitter {
         try { this.#applyStored(seal, votes, true); } catch (e) { stopped = `seal #${seal?.h}: ${e.message}`; break; }
       }
       this.#rebuild();
-      if (stopped) this.loadWarning = `⚠ loading from disk stopped at ${stopped}: the rest comes from peers`;
+      if (stopped) this.loadWarning = `loading from disk stopped at ${stopped}: the rest comes from peers`;
     } finally {
       this.loading = false;
     }
@@ -2285,6 +2285,6 @@ export class XNode extends EventEmitter {
     this.seals.forEach((e, i) => { this.sealPos[i] = this.store.appendSeal(e); });
     for (let i = 0; i < this.seals.length - this.keepVotes; i++) this.seals[i] = { seal: this.seals[i].seal, votes: null };
     renameSync(this.file, this.file + '.migrated');
-    this.loadSummary = `💾 moved to journals: objects ${this.pool.size}, seals ${this.seals.length}`;
+    this.loadSummary = `moved to journals: objects ${this.pool.size}, seals ${this.seals.length}`;
   }
 }

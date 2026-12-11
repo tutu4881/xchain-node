@@ -108,7 +108,7 @@ export function renderSVG(lattice, nameOf, opts = {}) {
     if (!x.genesis && !conflict && isFinal(x.z)) g.nodes.push(`<circle cx="${p.x}" cy="${p.y}" r="20" class="lx-seal"/>`);
     const tip = x.genesis
       ? `genesis\nz = ${x.z}\nissued: ${fmt(x.ranges)}`
-      : `X: ${nameOf(senderOf(x))} → ${nameOf(x.to)}\nseq ${x.seq}\ntokens: ${fmt(outputsOf(x))}\nz = ${x.z}\ni = ${x.i}\n${isFinal(x.z) ? '🔏 final (under a seal)' : conflict ? '' : '⏳ not sealed yet'}${conflict ? `\n⚔ ${conflict}` : ''}`;
+      : `X: ${nameOf(senderOf(x))} → ${nameOf(x.to)}\nseq ${x.seq}\ntokens: ${fmt(outputsOf(x))}\nz = ${x.z}\ni = ${x.i}\n${isFinal(x.z) ? 'final (under a seal)' : conflict ? '' : 'not sealed yet'}${conflict ? `\n${conflict}` : ''}`;
     g.nodes.push(`<g class="${cls}"><title>${esc(tip)}</title><circle cx="${p.x}" cy="${p.y}" r="15"/>${x.genesis
       ? `<rect x="${p.x - 6}" y="${p.y - 6}" width="12" height="12"/>`
       : `<path d="M${p.x - s},${p.y - s} L${p.x + s},${p.y + s} M${p.x + s},${p.y - s} L${p.x - s},${p.y + s}"/>`}</g>`);

@@ -128,7 +128,7 @@ function renderGraph(nodes) {
     const stroke = !s ? '#ff5d5d' : !s.online ? '#f0b44c' : s.consensus.myWeight ? '#3ecf8e' : '#5b6170';
     return `<g><circle cx="${p.x}" cy="${p.y}" r="24" fill="${fill}" stroke="${stroke}" stroke-width="2" ${s && !s.online ? 'stroke-dasharray="4 3"' : ''}/>
       <text x="${p.x}" y="${p.y - 2}" text-anchor="middle" fill="#0d0f13" font-weight="700" font-size="12">${n}</text>
-      <text x="${p.x}" y="${p.y + 12}" text-anchor="middle" fill="#0d0f13" font-size="10">${s ? '🔏' + s.sealCount : '—'}</text></g>`;
+      <text x="${p.x}" y="${p.y + 12}" text-anchor="middle" fill="#0d0f13" font-size="10">${s ? '' + s.sealCount : '—'}</text></g>`;
   }).join('');
   document.getElementById('graph').innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${lines}${circles}</svg>`;
 }
@@ -140,11 +140,11 @@ function card(n, s) {
   return `<div class="card ${s.online ? '' : 'off'}">
     <div class="head"><b>node${n}</b>
       <span class="chip" style="background:hsl(${hue(s.fingerprint)} 65% 55%)">${s.fingerprint}</span>
-      <button data-n="${n}" data-online="${s.online}">${s.online ? '🔌 disconnect' : '🔗 bring back'}</button></div>
+      <button data-n="${n}" data-online="${s.online}">${s.online ? 'disconnect' : 'bring back'}</button></div>
     <div class="meta">${s.consensus.myWeight ? `<span class="ok">validator · weight ${s.consensus.myWeight}/${s.consensus.totalWeight}</span>` : 'not a validator of this epoch'} · TCP :${s.tcp} · peers: ${esc(peers)}${s.online ? '' : ' · <span class="warn">offline</span>'}</div>
-    <div class="meta">👑 epoch ${s.stake.epoch} (≈ ${Math.ceil(s.stake.epochLeftMs / 1000)} s to the next): ${s.stake.set.map((v) => `${esc(v.name)}:${XPC(v.weight)} · ${v.commission}%${v.misses ? ` <span class="warn">(missed ${v.misses} of ${v.turns})</span>` : ''}`).join(', ')}</div>
-    <div class="meta">🎁 minted ${XPC(s.stake.supply.minted)} XPC · 🔥 burned ${XPC(s.stake.supply.burned - s.stake.supply.fees)} · 🏦 network wallet ${XPC(s.stake.supply.feeBalance)} · nicks ${s.stake.supply.nicks}${s.stake.jailed.length ? ` · <span class="bad">⚖ excluded: ${esc(s.stake.jailed.map((j) => j.name).join(', '))}</span>` : ''}${s.stake.benched.length ? ` · <span class="warn">⏸ skip the epoch: ${esc(s.stake.benched.map((b) => b.name).join(', '))}</span>` : ''}</div>
-    <div class="meta">🔏 seals <b>${s.sealCount}</b> · final X <b>${s.final}</b> · unsealed <b>${s.pending}</b></div>
+    <div class="meta">epoch ${s.stake.epoch} (≈ ${Math.ceil(s.stake.epochLeftMs / 1000)} s to the next): ${s.stake.set.map((v) => `${esc(v.name)}:${XPC(v.weight)} · ${v.commission}%${v.misses ? ` <span class="warn">(missed ${v.misses} of ${v.turns})</span>` : ''}`).join(', ')}</div>
+    <div class="meta">minted ${XPC(s.stake.supply.minted)} XPC · burned ${XPC(s.stake.supply.burned - s.stake.supply.fees)} · network wallet ${XPC(s.stake.supply.feeBalance)} · nicks ${s.stake.supply.nicks}${s.stake.jailed.length ? ` · <span class="bad">excluded: ${esc(s.stake.jailed.map((j) => j.name).join(', '))}</span>` : ''}${s.stake.benched.length ? ` · <span class="warn">skip the epoch: ${esc(s.stake.benched.map((b) => b.name).join(', '))}</span>` : ''}</div>
+    <div class="meta">seals <b>${s.sealCount}</b> · final X <b>${s.final}</b> · unsealed <b>${s.pending}</b></div>
     ${s.candidates ? `<div class="meta">seal #${s.consensus.height}: round ${s.consensus.round}, proposer ${esc(s.consensus.proposer)}${s.consensus.votes.map((v) => ` · vote weight ${v.weight}, needed ${s.consensus.quorum}`).join('')}</div>` : ''}
     <div class="meta">${[
       s.conflicts.length && `<span class="bad">conflicts: ${s.conflicts.length}</span>`,
@@ -153,9 +153,9 @@ function card(n, s) {
       s.blocked.length && `<span class="warn">waiting for a seal: ${s.blocked.length}</span>`,
       s.orphans.length && `<span class="warn">orphans: ${s.orphans.length}</span>`,
     ].filter(Boolean).join(' · ') || 'no conflicts'}</div>
-    ${s.holding.slice(0, 4).map((h) => `<div class="ev warn">⏳ ${esc(h.text)} — can still be undone for ${Math.ceil(h.left / 1000)} s</div>`).join('')}
+    ${s.holding.slice(0, 4).map((h) => `<div class="ev warn">${esc(h.text)} — can still be undone for ${Math.ceil(h.left / 1000)} s</div>`).join('')}
     ${s.cancelled.slice(0, 3).map((c) => `<div class="ev warn">↩ ${esc(c.text)}</div>`).join('')}
-    ${s.seals.slice(0, 3).map((x) => `<div class="ev">🔏 #${x.h}: ${x.xs} objects · ${x.votes} votes · ${esc(x.proposer)}${x.round ? ` (round ${x.round})` : ''}</div>`).join('')}
+    ${s.seals.slice(0, 3).map((x) => `<div class="ev">#${x.h}: ${x.xs} objects · ${x.votes} votes · ${esc(x.proposer)}${x.round ? ` (round ${x.round})` : ''}</div>`).join('')}
     ${ev}
   </div>`;
 }

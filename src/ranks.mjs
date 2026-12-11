@@ -372,22 +372,22 @@ export function describeRankOp(o, nameOf, st) {
   const a = o.a;
   const sname = (id) => (st?.services.get(id)?.name ? `«${st.services.get(id).name}»` : id);
   switch (o.op) {
-    case 'apply': return `🏛 ${who} applies for the service «${a.name}» (${a.url})`;
-    case 'approve': return `🏛 ${who} approves the service ${sname(a.service)}: head ${nameOf(a.head)}, ${RANK_NAMES[a.rank]}`;
-    case 'reject': return `🏛 ${who} rejects the application ${sname(a.service)}`;
-    case 'suspend': return `🏛 ${who} suspends ${sname(a.service)}`;
-    case 'restore': return `🏛 ${who} restores ${sname(a.service)}`;
-    case 'close': return `🏛 ${who} closes ${sname(a.service)}`;
-    case 'head': return `🏛 ${who}: the head of ${sname(a.service)} is now ${nameOf(a.to)}, ${RANK_NAMES[a.rank]}`;
-    case 'grant': return `🎖 ${who} gives ${nameOf(a.to)} the rank ${RANK_NAMES[a.rank]} in ${sname(a.service)}`;
-    case 'level': return `🎖 ${who}: level of ${nameOf(a.to)} is now ${a.level}`;
-    case 'revoke': return `🎖 ${who} takes the rank from ${nameOf(a.to)}`;
-    case 'leave': return `🎖 ${who} steps down from their rank`;
-    case 'titles': return `🎖 ${who} renames posts in ${sname(a.service)}`;
-    case 'limits': return `🎖 ${who} changes limits in ${sname(a.service)}`;
-    case 'info': return `🏛 ${who} updates the description of ${sname(a.service)}`;
-    case 'relay': return `💬 ${who} ${a.url ? `sets the messenger relay of ${sname(a.service)}: ${a.url}` : `removes the messenger relay of ${sname(a.service)}`}`;
-    case 'caps': return `🏛 ${who} changes the capabilities of ${sname(a.service)}:${a.add.length ? ` + ${a.add.join(', ')}` : ''}${a.remove.length ? ` − ${a.remove.join(', ')}` : ''}`;
-    default: return `🎖 ${who}: ${o.op}`;
+    case 'apply': return `${who} applies for the service «${a.name}» (${a.url})`;
+    case 'approve': return `${who} approves the service ${sname(a.service)}: head ${nameOf(a.head)}, ${RANK_NAMES[a.rank]}`;
+    case 'reject': return `${who} rejects the application ${sname(a.service)}`;
+    case 'suspend': return `${who} suspends ${sname(a.service)}`;
+    case 'restore': return `${who} restores ${sname(a.service)}`;
+    case 'close': return `${who} closes ${sname(a.service)}`;
+    case 'head': return `${who}: the head of ${sname(a.service)} is now ${nameOf(a.to)}, ${RANK_NAMES[a.rank]}`;
+    case 'grant': return `${who} gives ${nameOf(a.to)} the rank ${RANK_NAMES[a.rank]} in ${sname(a.service)}`;
+    case 'level': return `${who}: level of ${nameOf(a.to)} is now ${a.level}`;
+    case 'revoke': return `${who} takes the rank from ${nameOf(a.to)}`;
+    case 'leave': return `${who} steps down from their rank`;
+    case 'titles': return `${who} renames posts in ${sname(a.service)}`;
+    case 'limits': return `${who} changes limits in ${sname(a.service)}`;
+    case 'info': return `${who} updates the description of ${sname(a.service)}`;
+    case 'relay': return `${who} ${a.url ? `sets the messenger relay of ${sname(a.service)}: ${a.url}` : `removes the messenger relay of ${sname(a.service)}`}`;
+    case 'caps': return `${who} changes the capabilities of ${sname(a.service)}:${a.add.length ? ` + ${a.add.join(', ')}` : ''}${a.remove.length ? ` − ${a.remove.join(', ')}` : ''}`;
+    default: return `${who}: ${o.op}`;
   }
 }

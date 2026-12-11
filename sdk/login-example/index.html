@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in with xchain: example</title>
+<style>
+  body { font: 15px/1.6 system-ui, sans-serif; max-width: 560px; margin: 60px auto; padding: 0 20px; color: #111; }
+  button { font: inherit; padding: 10px 18px; border: 1px solid #111; background: #111; color: #fff; cursor: pointer; }
+  button.ghost { background: #fff; color: #111; }
+  code, pre { font: 13px ui-monospace, monospace; background: #f3f3f3; padding: 2px 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  pre { padding: 10px; }
+  .note { color: #666; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Example site</h1>
+<div id="out"><p>Signed out.</p><p><button id="web">Sign in with xchain</button> <button class="ghost" id="cli">Use the console wallet</button></p>
+<p class="note">The web wallet opens in a small window. No password and no recovery words reach this site: it gets a signature valid only for itself and only once.</p></div>
+<div id="console" hidden><p>Run this in the console wallet, then come back here:</p><pre id="cmd"></pre><p class="note" id="wait">Waiting for the signature…</p></div>
+<script type="module">
+import { signInWithPopup, openWalletWindow } from './login.mjs';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const show = (me) => {
+  $('console').hidden = true;
+  $('out').innerHTML = `<p>Signed in as <b>${me.nick ? '@' + esc(me.nick) : ''}</b> <code>${esc(me.address)}</code></p><p><button class="ghost" id="logout">Sign out</button></p>`;
+  $('logout').onclick = async () => { await fetch('/logout', { method: 'POST' }); location.reload(); };
+};
+const start = async () => (await fetch('/xchain/start', { method: 'POST' })).json();
+// collect the result for this browser (the cookie set by /xchain/start proves it asked)
+const poll = async (nonce, until) => {
+  while (Date.now() < until) {
+    const r = await (await fetch(`/xchain/status/${nonce}`)).json();
+    if (r.state === 'signed') return r;
+    if (r.state === 'expired') throw new Error('the request expired');
+    await new Promise((ok) => setTimeout(ok, 1500));
+  }
+  throw new Error('the request expired');
+};
+const fail = (e) => alert(e.message ?? e);
+
+$('web').onclick = () => {
+  const win = openWalletWindow(); // inside the click, or the browser blocks it; the request fills it a moment later
+  start().then(async ({ request }) => {
+    const proof = await signInWithPopup(request, { win });
+    await fetch('/xchain/callback', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proof }) });
+    show(await poll(request.nonce, request.expiresAt));
+  }).catch((e) => { win?.close(); fail(e); });
+};
+$('cli').onclick = async () => {
+  try {
+    const { request, code } = await start();
+    $('cmd').textContent = `xchain login ${code}`;
+    $('console').hidden = false;
+    show(await poll(request.nonce, request.expiresAt));
+  } catch (e) { fail(e); }
+};
+fetch('/me').then((r) => r.json()).then((me) => me && show(me));
+</script>
+</body>
+</html>

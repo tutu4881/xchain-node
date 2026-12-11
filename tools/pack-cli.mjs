@@ -21,7 +21,7 @@ const pinPub = (s) => {
 };
 
 // ---- one file ----
-const SDK = ['mlkem', 'xcrypto', 'msg', 'xchain']; // dependency order
+const SDK = ['mlkem', 'xcrypto', 'msg', 'xchain', 'login']; // dependency order
 const APP = ['cc-intro', 'cc-sys', 'cc-net', 'cc-ui', 'cc-cmds', 'cc-trust', 'cc-checkpoint', 'cc-light'];          // the command center (app/), dependency order
 const id = (m) => '__' + m.replace(/\W/g, '_');
 const nodeMods = new Set(); // node: built-ins used inside modules → imported once at the top as namespaces
