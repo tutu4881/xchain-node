@@ -94,7 +94,8 @@ export function split(amount, shares) {
 // Seal reward to validator v: commission % — to the validator's address, the rest — to those who staked on it.
 // Integer weights: validator — commission × stake, delegator — (100 − commission) × their units (sum = 100 × stake).
 // Tokens are new numbers starting from startId. Returns [{ to, ranges }].
-export function rewardOuts(L, { validator, amount, commission, startId }) {
+// At most maxLines lines (audit C-3): beyond that the smallest shares of this seal go to the validator's line.
+export function rewardOuts(L, { validator, amount, commission, startId, maxLines = Infinity }) {
   if (amount <= 0) return [];
   const e = stakesOf(L).get(validator);
   const vAddr = addressOf(validator);
@@ -104,7 +105,12 @@ export function rewardOuts(L, { validator, amount, commission, startId }) {
   const merged = new Map();
   for (const s of shares) merged.set(s.to, (merged.get(s.to) ?? 0) + s.share);
   let next = startId;
-  return split(amount, [...merged].map(([to, share]) => ({ to, share }))).map((r) => {
+  let rows = split(amount, [...merged].map(([to, share]) => ({ to, share })));
+  if (rows.length > maxLines) {
+    const big = rows.filter((r) => r.to !== vAddr).sort((a, b) => b.n - a.n || (a.to < b.to ? -1 : 1)).slice(0, maxLines - 1);
+    rows = [...big, { to: vAddr, n: amount - big.reduce((s, r) => s + r.n, 0) }].sort((a, b) => (a.to < b.to ? -1 : 1));
+  }
+  return rows.map((r) => {
     const ranges = [[next, next + r.n - 1]];
     next += r.n;
     return { to: r.to, ranges };

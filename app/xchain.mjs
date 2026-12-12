@@ -31,6 +31,25 @@ const CFG_FILE = join(HOME, 'config.json');
 const DEFAULT_NODES = ['https://node.xchaincorex.com'];
 // The release public key (the same one nodes trust for updates). tools/pack-cli.mjs writes it in; null in a source checkout.
 const RELEASE_PUB = null;
+// The key handovers known when this copy was packed (src/release.mjs: the old key and the new key both sign "old → new").
+const RELEASE_HANDOVERS = [];
+
+// Today's release key: follow the handovers from the first key (pinned ones and those the manifest carries).
+async function todayReleaseKey(chain) {
+  const next = new Map();
+  for (const h of [...RELEASE_HANDOVERS, ...(Array.isArray(chain) ? chain.slice(0, 16) : [])]) {
+    if (!h || h.kind !== 'xchain/key-handover' || h.v !== 1 || typeof h.from !== 'string' || typeof h.to !== 'string' || h.from === h.to || !Number.isSafeInteger(h.at)) continue;
+    if (Object.keys(h).filter((k) => k !== 'u' && k !== 'w').sort().join(',') !== 'at,from,kind,to,v') continue;
+    const z = hash('xchain/key-handover/v1|' + canon({ kind: h.kind, v: h.v, from: h.from, to: h.to, at: h.at }));
+    if (!(await verifySig(h.from, z, h.u)) || !(await verifySig(h.to, z, h.w))) continue;
+    if (next.has(h.from) && next.get(h.from) !== h.to) throw new Error('two different handovers from one release key: it may be stolen, do not trust this release');
+    next.set(h.from, h.to);
+  }
+  let pub = RELEASE_PUB;
+  const seen = new Set([pub]);
+  for (let i = 0; i < 16 && next.has(pub); i++) { pub = next.get(pub); if (seen.has(pub)) throw new Error('the key handovers go round in a circle'); seen.add(pub); }
+  return pub;
+}
 
 // xchain verify <file> <manifest.json>: is this copy the one the release key signed? Works offline, needs no wallet.
 async function verifyCopy(file, manifestFile) {
@@ -39,7 +58,7 @@ async function verifyCopy(file, manifestFile) {
   const m = JSON.parse(readFileSync(manifestFile, 'utf8'));
   const body = { kind: m.kind, v: m.v, build: m.build, sha384: m.sha384, size: m.size, published: m.published, notes: m.notes };
   if (m.kind !== 'xchain/cli-release' || m.v !== 1) throw new Error('this is not an xchain console release manifest');
-  if (!(await verifySig(RELEASE_PUB, hash('xchain/release/v1|' + canon(body)), m.u))) throw new Error('the signature is NOT valid: do not use this manifest');
+  if (!(await verifySig(await todayReleaseKey(m.chain), hash('xchain/release/v1|' + canon(body)), m.u))) throw new Error('the signature is NOT valid: do not use this manifest');
   const bytes = readFileSync(file);
   const sha = createHash('sha384').update(bytes).digest('hex');
   if (sha !== m.sha384 || bytes.length !== m.size) throw new Error(`the file does NOT match the signed release (SHA-384 ${sha.slice(0, 16)}…): someone changed it`);

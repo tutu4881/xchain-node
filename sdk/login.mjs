@@ -204,7 +204,14 @@ export function signInWithPopup(req, { wallet = WEB_WALLET, width = 460, height 
  */
 export class LoginStore {
   constructor({ domain, callback, statement, need, ttlMs = 5 * 60_000, max = 100_000 } = {}) { Object.assign(this, { domain, callback, statement, need, ttlMs, max }); this.open = new Map(); }
-  #sweep(now) { if (this.open.size < this.max) return; for (const [n, e] of this.open) if (e.req.expiresAt < now) this.open.delete(n); if (this.open.size >= this.max) throw new Error('too many open sign-in requests'); }
+  // Audit 2026-12: old requests are dropped once a minute (from 1000 open ones) and whenever the store is full. Before,
+  // the cleanup read a field that does not exist, so a full store could never be emptied and every sign-in failed.
+  #sweep(now) {
+    if (this.open.size < this.max && (this.open.size < 1000 || now - (this.swept ?? 0) < 60_000)) return;
+    this.swept = now;
+    for (const [n, e] of this.open) if (e.request.expiresAt < now) this.open.delete(n);
+    if (this.open.size >= this.max) throw new Error('too many open sign-in requests');
+  }
   /** → { request, key } : show the request to the person, keep the key in the browser (cookie or memory) */
   create(opts = {}) {
     const now = Date.now(); this.#sweep(now);

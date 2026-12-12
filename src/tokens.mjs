@@ -59,6 +59,7 @@ export const MAX_SPLIT_PARTS = 50;
 export const MAX_SPLIT_DAYS = 90;
 export const MAX_OPEN_SPLITS = 100_000;
 export const MAX_SPLITS_PER_CREATOR = 100;
+export const MAX_UNSPLIT_PAYERS = 100;          // the creator cancels a payment with at most this many payers (audit C-3)
 // The id of an account's launchpad and of its messenger relay (one of each per account).
 export const padIdOf = (address) => hash(`xchain/pad/v1|${address}`).slice(0, 16);
 const LAUNCH_OPS = new Set(['launch', 'buy', 'sell', 'swap', 'lpcfg']);
@@ -85,7 +86,7 @@ export const copyTokens = (st) => ({ tokens: new Map(st.tokens), balances: new M
 export const relaysOf = (st) => st.relays ?? new Map();
 export const splitsOf = (st) => st.splits ?? new Map();
 // XPC paid into open shared payments (counted apart from circulating, like escrow)
-export const lockedInSplits = (st) => [...splitsOf(st).values()].filter((x) => x.status === 'open').reduce((n, x) => n + x.total, 0);
+export const lockedInSplits = (st) => [...splitsOf(st).values()].filter((x) => x.status === 'open').reduce((n, x) => n + x.total - x.paid.slice(0, x.refunded ?? 0).reduce((s, [, v]) => s + v, 0), 0);
 export const curvesOf = (st) => st.curves ?? new Map();
 export const lpcfgOf = (st, service) => st.lpcfg?.get(service) ?? DEFAULT_CFG;
 // XPC held by launchpad curves and pools (counted apart from circulating, like escrow)
@@ -397,6 +398,8 @@ function applyOpen(o, who, t, st, ctx, take) {
   if (x.status !== 'open') bad(`the payment is already ${x.status}`);
   if (o.op === 'unsplit') {
     if (who !== x.creator) bad('only the creator cancels a shared payment');
+    if (x.refunded) bad('the time is over and the money is already going back');
+    if (x.paid.length > MAX_UNSPLIT_PAYERS) bad(`more than ${MAX_UNSPLIT_PAYERS} people have paid: the money goes back by itself when the time runs out`);
     for (const [p, n] of x.paid) refund('split-refund', x.id, p, n);
     splits.set(x.id, { ...x, status: 'cancelled', closed: t });
     return { op: 'unsplit', id: x.id };
@@ -420,12 +423,33 @@ function applyOpen(o, who, t, st, ctx, take) {
 }
 
 // At every seal (open protocol): shared payments whose time ran out return every payment, in creation order.
-export function expireSplits(st, t, payouts) {
+// room — how many payouts this seal may still carry (audit C-3). A payment with more payers than that is returned in
+// parts: `refunded` counts the payers already paid back, and it stays open until everyone is.
+export function expireSplits(st, t, payouts, room = Infinity) {
   if (!st.splits) return;
   for (const x of st.splits.values()) {
     if (x.status !== 'open' || x.until > t) continue;
-    for (const [p, n] of x.paid) payouts.push({ kind: 'split-refund', id: x.id, to: p, amount: n });
-    st.splits.set(x.id, { ...x, status: 'expired', closed: t });
+    const { refunded = 0, ...rest } = x;
+    if (x.paid.length > refunded && room <= 0) return;
+    const part = x.paid.slice(refunded, refunded + room);
+    for (const [p, n] of part) payouts.push({ kind: 'split-refund', id: x.id, to: p, amount: n });
+    room -= part.length;
+    const done = refunded + part.length;
+    st.splits.set(x.id, done >= x.paid.length ? { ...rest, status: 'expired', closed: t } : { ...rest, refunded: done });
+  }
+}
+
+// From protocol 5: an offer whose time ran out gives back what it locked by itself, in the order the offers were made
+// (before, it stayed open until its maker cancelled it and kept taking a place). At most `room` offers per seal.
+export const OFFER_EXPIRY_VERSION = 5;
+export function expireOffers(st, t, payouts, room = Infinity) {
+  if (!st.offers) return;
+  for (const x of st.offers.values()) {
+    if (x.status !== 'open' || x.until > t) continue;
+    if (room-- <= 0) return;
+    if (x.give === 'XPC') payouts.push({ kind: 'offer-expired', id: x.id, to: x.maker, amount: x.giveAmount });
+    else st.balances.set(`${x.give}|${x.maker}`, (st.balances.get(`${x.give}|${x.maker}`) ?? 0) + x.giveAmount);
+    st.offers.set(x.id, { ...x, status: 'expired', closed: t });
   }
 }
 

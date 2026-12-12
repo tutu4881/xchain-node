@@ -123,6 +123,7 @@ New stake counts from the next epoch.
 | Situation | Consequence |
 |---|---|
 | Missing more than 10 % of your turns in an epoch | no rewards, and you sit out the next epoch. Stake is not taken. |
+| Missed turns while the whole network waited (from protocol 5) | not counted: a seal that needed 3 or more failed rounds counts for nobody, and one seal gives a validator at most one miss. |
 | Signing two different votes or seals at the same height and round | 20 % of all stake on you (yours and delegated) is burned; out for 90 days. |
 
 ## 6. Updates

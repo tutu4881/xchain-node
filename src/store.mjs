@@ -6,6 +6,7 @@
 //   nodeK.seals.jsonl  — one line per seal { seal, votes } (append only)
 //   nodeK.pool.jsonl   — one line per object  { o, s }  (s — when the node first saw it)
 //   nodeK.snap.json    — checkpoint: the whole final state at height h (src/snapshot.mjs)
+//   nodeK.seals.idx.jsonl — index of the seals below the checkpoint (see extendIndex): a start reads it instead of the journal
 //
 // Seal journal compression (November 2026). A main-network seal is 65 KB, 26 KB of it the same
 // validator public keys (author, reward, every vote), and signatures written as hex (twice as long as bytes).
@@ -19,12 +20,24 @@
 // A non-archive node (keepVotes) drops the votes of old seals entirely (compact) — it keeps the epoch-change seals.
 // No third-party libraries.
 
-import { openSync, readSync, writeSync, closeSync, existsSync, mkdirSync, statSync, fsyncSync, renameSync, rmSync } from 'node:fs';
+import { openSync, readSync, writeSync, closeSync, existsSync, mkdirSync, statSync, fsyncSync, renameSync, rmSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isPub } from './crypto.mjs';
 
 const CHUNK = 4 << 20;
 const LONG_HEX = /^(?:[0-9a-f]{2}){256,}$/; // from 256 bytes — signatures
+
+// Where the last complete line ends (just after its "\n"); 0 if there is none.
+function lastLineEnd(fd, size) {
+  const step = 64 * 1024;
+  const buf = Buffer.alloc(step);
+  for (let end = size; end > 0; end -= step) {
+    const start = Math.max(0, end - step);
+    const n = readSync(fd, buf, 0, end - start, start);
+    for (let i = n - 1; i >= 0; i--) if (buf[i] === 10) return start + i + 1;
+  }
+  return 0;
+}
 
 export class Store {
   constructor(file) {
@@ -33,6 +46,9 @@ export class Store {
     this.sealsPath = base + '.seals.jsonl';
     this.poolPath = base + '.pool.jsonl';
     this.snapPath = base + '.snap.json';
+    this.idxPath = base + '.seals.idx.jsonl';
+    this.idxSeals = null;    // how many seals the index file holds (null — unknown: it is written from scratch)
+    this.idxKeys = 0;        // how many keys of the table it holds
     mkdirSync(dirname(file), { recursive: true });
     this.fds = {};
     this.sizes = {};
@@ -44,8 +60,18 @@ export class Store {
 
   #fd(path) {
     if (this.fds[path] === undefined) {
+      let size = existsSync(path) ? statSync(path).size : 0;
+      // Audit 2026-12: a write cut off by a crash or a power cut leaves a last line without "\n". The loader skips it,
+      // but the next append glued onto it, and that made a damaged line in the MIDDLE of the journal: every later start
+      // stopped loading there. The unfinished tail is cut off before the first append.
+      if (size > 0) {
+        const rd = openSync(path, 'r');
+        let keep;
+        try { keep = lastLineEnd(rd, size); } finally { closeSync(rd); }
+        if (keep !== size) { truncateSync(path, keep); size = keep; }
+      }
       this.fds[path] = openSync(path, 'a+');
-      this.sizes[path] = statSync(path).size;
+      this.sizes[path] = size;
     }
     return this.fds[path];
   }
@@ -119,12 +145,79 @@ export class Store {
     return this.#decode(buf.toString('utf8'));
   }
 
-  // Journal lines one by one (the file is read in chunks, not whole): { text, off, len }
-  *lines(path) {
+  // ── index of old seals (December 2026) ──
+  // A start used to read and parse the whole journal (1 GB, 65 KB a seal, almost all of it votes) twice, though from the
+  // seals below the checkpoint it only needs their content. The network stands still while node1 starts, and the file
+  // stays in the system's cache. The index holds those seals without votes and signatures, with their place in the journal.
+  // It is never trusted: every seal must match its own hash and continue the one before it, the last must be the
+  // checkpoint's seal, and the journal must hold that seal in that place. Anything wrong → the index is deleted and the
+  // journal is read in full, as before. Lines: { v }, { K: key } (the same numbers as in the journal), { o, l, s: seal }.
+  dropIndex() {
+    if (this.fds[this.idxPath] !== undefined) { try { closeSync(this.fds[this.idxPath]); } catch { /* */ } delete this.fds[this.idxPath]; }
+    rmSync(this.idxPath, { force: true });
+    this.idxSeals = null; this.idxKeys = 0;
+  }
+
+  // Bring the index up to the first n seals. sealOf(i) — the seal, posOf(i) — its place in the journal.
+  extendIndex(n, sealOf, posOf) {
+    if (this.plain > 0 || !(n > 0)) return; // uncompressed lines: the journal is about to be rewritten
+    if (this.idxSeals === null || this.idxSeals > n) { this.dropIndex(); this.idxSeals = 0; this.#appendText(this.idxPath, JSON.stringify({ v: 1 })); }
+    if (this.idxSeals === n) return;
+    let out = this.tab.keys.slice(this.idxKeys).map((K) => JSON.stringify({ K }));
+    const keys = this.tab.keys.length;
+    // the journal's table, read only: the index must never add a key to it
+    const table = { keys: [], idx: { get: (k) => this.tab.idx.get(k), set() { throw new Error('a key that is not in the journal'); } } };
+    for (let i = this.idxSeals; i < n; i++) {
+      const { u, ...s } = sealOf(i);
+      const pos = posOf(i);
+      if (!pos) throw new Error(`seal #${i + 1} has no place in the journal`);
+      out.push(JSON.stringify({ o: pos.off, l: pos.len, s: this.#pack(s, [], table) }));
+      if (out.length >= 2000) { this.#appendText(this.idxPath, out.join('\n')); out = []; }
+    }
+    if (out.length) this.#appendText(this.idxPath, out.join('\n'));
+    try { fsyncSync(this.fds[this.idxPath]); } catch { /* not every FS supports this */ }
+    this.idxSeals = n; this.idxKeys = keys;
+  }
+
+  // The first h seals from the index: { list: [{ entry, off, len }], end: where the journal goes on } or null.
+  // key — the checkpoint's seal, net — what seal 1 continues, keyOf(seal), bodyOk(seal) — from src/seal.mjs.
+  readIndex(h, { net, key, keyOf, bodyOk }) {
+    if (!existsSync(this.idxPath)) return null;
+    const was = this.tab;
+    this.tab = { keys: [], idx: new Map() };
+    const list = [];
+    let prev = net, cut = null;
+    try {
+      let head = false;
+      for (const { text, off, len } of this.lines(this.idxPath)) {
+        const r = JSON.parse(text);
+        if (!head) { if (r.v !== 1) throw new Error('unknown index'); head = true; continue; }
+        if (typeof r.K === 'string') { this.tab.idx.set(r.K, this.tab.keys.length); this.tab.keys.push(r.K); continue; }
+        const s = this.#unpack(r.s);
+        if (s.h !== list.length + 1 || s.prev !== prev || !Number.isSafeInteger(r.o) || !Number.isSafeInteger(r.l) || !bodyOk(s)) throw new Error(`seal #${list.length + 1} of the index is damaged`);
+        prev = keyOf(s);
+        list.push({ entry: { seal: s, votes: null }, off: r.o, len: r.l });
+        if (list.length === h) { cut = off + len + 1; break; }
+      }
+      if (list.length !== h || prev !== key) throw new Error('the index does not reach the checkpoint');
+      const last = list[h - 1];
+      if (keyOf(this.sealAt(last).seal) !== key) throw new Error('the journal holds another seal there');
+      if (statSync(this.idxPath).size > cut) truncateSync(this.idxPath, cut); // seals after the checkpoint: added again later
+      this.plain = 0; this.idxSeals = h; this.idxKeys = this.tab.keys.length;
+      return { list, end: last.off + last.len + 1 };
+    } catch (e) {
+      this.tab = was;
+      this.dropIndex();
+      return { error: e.message };
+    }
+  }
+
+  // Journal lines one by one (the file is read in chunks, not whole): { text, off, len }. from — the byte to start at.
+  *lines(path, from = 0) {
     if (!existsSync(path)) return;
     const fd = openSync(path, 'r');
     try {
-      let carry = Buffer.alloc(0), pos = 0, base = 0;
+      let carry = Buffer.alloc(0), pos = from, base = from;
       const chunk = Buffer.alloc(CHUNK);
       for (;;) {
         const n = readSync(fd, chunk, 0, CHUNK, pos);
@@ -145,11 +238,11 @@ export class Store {
   }
 
   // Seals from the journal one by one: { entry, off, len } or { error }. Key lines fill the table.
-  // lazy: do not parse votes (not needed for seals that lie below the checkpoint).
-  *seals() {
-    this.tab = { keys: [], idx: new Map() }; this.plain = 0;
+  // from — where to go on after readIndex (the key table is already filled up to there).
+  *seals(from = 0) {
+    if (!from) { this.tab = { keys: [], idx: new Map() }; this.plain = 0; }
     let k = 0;
-    for (const { text, off, len } of this.lines(this.sealsPath)) {
+    for (const { text, off, len } of this.lines(this.sealsPath, from)) {
       k++;
       let r;
       try { r = JSON.parse(text); } catch { yield { error: `line ${k} of the seal journal is damaged` }; return; }
@@ -189,6 +282,7 @@ export class Store {
     }
     closeSync(fd);
     if (this.fds[this.sealsPath] !== undefined) { try { closeSync(this.fds[this.sealsPath]); } catch { /* */ } delete this.fds[this.sealsPath]; }
+    this.dropIndex(); // every place in the journal changes (before the rename: a crash in between only costs a full read)
     renameSync(tmp, this.sealsPath);
     this.tab = tab;
     this.plain = 0;

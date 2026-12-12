@@ -171,6 +171,12 @@ peers over the encrypted channel, so updates spread even if every website is gon
 24 hours after it was signed (time to notice and withdraw a bad one), only if the signature and SHA-384 check out,
 and goes back to the previous version if the new one fails to start three times.
 
+**Replacing the release key.** The release key can be replaced without trusting anyone new. The old key and the new
+key both sign a handover "old to new"; it is pinned in the code and travels with every signed manifest, so a node or
+wallet that knows only the first key follows the handovers to today's key. After a handover the old key signs nothing
+that counts. Two different handovers from one key are taken as proof that the key was stolen: no release is accepted
+until people look.
+
 **The wallet without a website.** The console wallet is one file. It travels inside the signed node package, and
 every node serves it (`/x`, `/x.sh`, `/wallet/xchain.mjs`). The one-command installers try every mirror (the
 project site, GitHub, any node) and install only a copy signed by the release key, so no mirror can hand out a

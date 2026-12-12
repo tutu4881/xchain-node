@@ -28,6 +28,16 @@ import { isRangeList } from './ranges.mjs';
 const bad = (m) => { throw new XError(m); };
 
 export const MAX_SEAL_XS = 2000;
+// Lines of a seal's mint: rewards, the fee, payouts of deals and swaps, refunds, recoveries.
+// Audit 2026-12 (C-3): the limit was 64 and nothing kept the content below it. 65 payouts waiting together, or a validator
+// with 64 delegators, and no valid seal could be made. And what the chain pays by itself (recoveries, hash locks, scheduled
+// and shared payments that fall due) could not even wait: above 64 at one moment the network would stop for good.
+// Now: at most MAX_REWARD_LINES reward lines, at most MAX_DUE_LINES of what is due (the rest goes with the next seals),
+// and room for the rest. Up to 64 lines a seal is exactly as before, so old seals and old nodes agree with it.
+export const MAX_OUTS = 1024;
+export const MAX_REWARD_LINES = 500;
+export const MAX_DUE_LINES = 200;
+export const tooBig = (s) => s.xs.length > MAX_SEAL_XS || (s.mint?.outs.length ?? 0) > MAX_OUTS;
 export const MAX_VALIDATORS = 21;
 
 export const totalWeight = (set) => set.reduce((s, v) => s + v.weight, 0);
@@ -68,6 +78,8 @@ export function checkGenesisValidators(validators) {
 
 const SEAL_KEYS = ['v', 'net', 'h', 'prev', 'r', 'proposer', 'xs', 'next', 'mint', 'time', 'z', 'u'].sort().join(',');
 const bodyOf = (s) => ({ v: s.v, net: s.net, h: s.h, prev: s.prev, r: s.r, proposer: s.proposer, xs: s.xs, next: s.next, mint: s.mint, time: s.time });
+// Is every field of a seal what its z says (all but the signature u)? For seals read from this node's own index.
+export const sealBodyOk = (s) => hash(canon(bodyOf(s))) === s.z;
 
 // mint = { v: key of the validator that gets the reward, outs: [{ to, ranges }] } — new tokens for this seal.
 // v — the author of some round 0..r of this height (whoever first proposed this content).
@@ -95,7 +107,7 @@ export function checkSeal(s, { net, validators }) {
   }
   // Whether the seal closes an epoch is decided by the node from the time (xnode.checkSealContent); here — only the form.
   if (s.next !== null) checkSet(s.next);
-  if (!s.mint || typeof s.mint !== 'object' || Object.keys(s.mint).sort().join(',') !== 'fee,outs,rec,v' || !isPub(s.mint.v) || !Array.isArray(s.mint.outs) || s.mint.outs.length > 64
+  if (!s.mint || typeof s.mint !== 'object' || Object.keys(s.mint).sort().join(',') !== 'fee,outs,rec,v' || !isPub(s.mint.v) || !Array.isArray(s.mint.outs) || s.mint.outs.length > MAX_OUTS
     || !Number.isSafeInteger(s.mint.fee) || s.mint.fee < 0 || !Number.isSafeInteger(s.mint.rec) || s.mint.rec < 0) {
     bad('bad rewards field');
   }

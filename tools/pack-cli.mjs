@@ -13,11 +13,14 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(process.argv[2] ?? join(ROOT, 'dist'));
 const read = (f) => readFileSync(join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
-const PUB = (() => { try { return JSON.parse(read('src/release-pub.json')).pub; } catch { return null; } })();
+const PINNED = (() => { try { return JSON.parse(read('src/release-pub.json')); } catch { return {}; } })();
+const PUB = PINNED.pub ?? null;
+const HANDOVERS = Array.isArray(PINNED.handovers) ? PINNED.handovers : [];
 const VERSION = /const VERSION = '([^']+)'/.exec(read('app/xchain.mjs'))[1];
 const pinPub = (s) => {
   if (!s.includes('const RELEASE_PUB = null;')) throw new Error('pack-cli: RELEASE_PUB placeholder not found');
-  return s.replace('const RELEASE_PUB = null;', `const RELEASE_PUB = ${JSON.stringify(PUB)};`);
+  if (!s.includes('const RELEASE_HANDOVERS = [];')) throw new Error('pack-cli: RELEASE_HANDOVERS placeholder not found');
+  return s.replace('const RELEASE_PUB = null;', () => `const RELEASE_PUB = ${JSON.stringify(PUB)};`).replace('const RELEASE_HANDOVERS = [];', () => `const RELEASE_HANDOVERS = ${JSON.stringify(HANDOVERS)};`);
 };
 
 // ---- one file ----

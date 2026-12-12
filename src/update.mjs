@@ -120,6 +120,9 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
     node.onRelease = (peer, msg) => {
       if (msg.t === 'REL') {
         const m = msg.m;
+        // Audit 2026-12: a build we already have goes before the signature check (a peer resending a genuine manifest
+        // cost a full hybrid signature check every time, with no strike).
+        if (m && Number.isSafeInteger(m.build) && ((shared && m.build <= shared.m.build) || m.build <= build)) return;
         if (checkManifest(m, pub) || m.size > MAX_PKG) return p2p.strike(peer, 'bad REL');
         if ((shared && m.build <= shared.m.build) || m.build <= build) return;
         const o = offers.get(m.build) ?? { m, peers: new Set() };

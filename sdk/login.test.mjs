@@ -66,5 +66,18 @@ yes('nick, balance and stake are met', r.ok && r.nick === 'ann' && r.xpc === 20 
 r = await checkNeeds(ann.address, { nick: true, minXpc: 100, minStake: 10 }, { node: fake({ nick: null, count: 20_000, unspent: [{ ranges: units(20_000) }] }) });
 yes('each missing requirement is named', !r.ok && r.missing.join(',') === 'nick,minXpc,minStake');
 
+console.log('a full store of old requests (audit 2026-12)');
+{
+  const st = new LoginStore({ domain: 'shop.example', callback: 'https://shop.example/cb', max: 50, ttlMs: 1 });
+  for (let i = 0; i < 50; i++) st.create();
+  await new Promise((r) => setTimeout(r, 20));
+  let ok = true; try { st.create(); } catch (e) { ok = e.message; }
+  yes('expired requests make room for new ones', ok === true && st.open.size === 1, String(ok));
+  const st2 = new LoginStore({ domain: 'shop.example', callback: 'https://shop.example/cb', max: 50 });
+  for (let i = 0; i < 50; i++) st2.create();
+  let why = ''; try { st2.create(); } catch (e) { why = e.message; }
+  yes('a store full of live requests says so', why === 'too many open sign-in requests', why);
+}
+
 console.log(`\n${fail ? '✗' : '✓'} ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

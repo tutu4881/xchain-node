@@ -64,6 +64,14 @@ const bad = (m) => { throw new XError(m); };
 export const ESCROW_TTL = 10 * 60_000;            // an action that waited over 10 min is not taken
 export const MAX_ESCROW_DAYS = 365;
 export const MAX_OPEN_ESCROWS = 10_000;           // so deals cannot flood memory
+// From protocol 5 (audit M-4): a deal, a hash lock or a scheduled payment holds at least MIN_HELD, and there is room for
+// ten times more of them. Before, 10,000 of them with 0.001 XPC each (10 XPC in all) took every place for up to a year.
+export const HELD_VERSION = 5, MIN_HELD = 1000, MAX_OPEN_HELD = 100_000;
+const roomFor = (open, a, ctx, why) => {
+  const v5 = (ctx.netVersion ?? 1) >= HELD_VERSION;
+  if (v5 && a.amount < MIN_HELD) bad('at least 1 XPC');
+  if (open.length >= (v5 ? MAX_OPEN_HELD : MAX_OPEN_ESCROWS)) bad(why);
+};
 export const MAX_PER_PAYER = 100;                 // open deals per buyer
 export const LOCK_VERSION = 4;                    // hash locks and vaults count from this protocol version
 export const MAX_LOCK_DAYS = 30, MAX_SPEND_DAYS = 30;
@@ -180,7 +188,7 @@ export function applyEscrow(o, t, escrows, ctx) {
   if (o.op === 'open') {
     if (escrows.has(o.z)) bad('this deal already exists');
     const open = [...escrows.values()].filter((e) => e.status === 'open' && !e.type);
-    if (open.length >= MAX_OPEN_ESCROWS) bad('too many open deals in the network — try later');
+    roomFor(open, a, ctx, 'too many open deals in the network — try later');
     if (open.filter((e) => e.payer === who).length >= MAX_PER_PAYER) bad(`you already have ${MAX_PER_PAYER} open deals`);
     const free = freeOf(ctx.L, who, ctx.maturing);
     if (free.reduce((s, u) => s + count(u.ranges), 0) < a.amount) bad('not enough free XPC for the deal');
@@ -250,7 +258,7 @@ function applyNew(o, who, t, escrows, ctx) {
   if (o.op === 'lock') {
     if (escrows.has(o.z)) bad('this lock already exists');
     const open = all.filter((e) => e.status === 'open' && e.type !== 'vault' && e.type !== 'vspend' && e.type !== 'sub');
-    if (open.length >= MAX_OPEN_ESCROWS) bad('too many open locks and deals in the network — try later');
+    roomFor(open, a, ctx, 'too many open locks and deals in the network — try later');
     if (open.filter((e) => e.payer === who).length >= MAX_PER_PAYER) bad(`you already have ${MAX_PER_PAYER} open deals and locks`);
     takeFree(ctx, who, a.amount, o.z, 'the lock');
     escrows.set(o.z, { id: o.z, type: 'htlc', payer: who, to: a.to, amount: a.amount, hash: a.hash, until: a.until, memo: a.memo, secret: null, status: 'open', opened: t, closed: null, by: null });
@@ -273,7 +281,7 @@ function applyNew(o, who, t, escrows, ctx) {
   if (o.op === 'later') {
     if (escrows.has(o.z)) bad('this payment already exists');
     const open = all.filter((e) => e.status === 'open' && (e.type === 'later' || e.type === 'htlc' || !e.type));
-    if (open.length >= MAX_OPEN_ESCROWS) bad('too many open payments in the network — try later');
+    roomFor(open, a, ctx, 'too many open payments in the network — try later');
     if (open.filter((e) => e.payer === who).length >= MAX_PER_PAYER) bad(`you already have ${MAX_PER_PAYER} open deals, locks and scheduled payments`);
     takeFree(ctx, who, a.amount, o.z, 'the payment');
     escrows.set(o.z, { id: o.z, type: 'later', payer: who, to: a.to, amount: a.amount, at: a.at, memo: a.memo, status: 'open', opened: t, closed: null, by: null });
@@ -358,12 +366,15 @@ function pay(sp, v, t, escrows, ctx) {
 }
 
 // Locks whose time ran out by the seal time t: the XPC go back to the payer (deterministic, in id order).
-export function expireLocks(escrows, t, payouts) {
+// room — how many payouts this seal may still carry; the rest stay open and go with the next seals (audit C-3).
+export function expireLocks(escrows, t, payouts, room = Infinity) {
   for (const e of [...escrows.values()].filter((x) => x.type === 'htlc' && x.status === 'open' && t >= x.until).sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (room-- <= 0) return;
     escrows.set(e.id, { ...e, status: 'refunded', closed: t, by: null });
     payouts.push({ kind: 'htlc-refund', id: e.id, to: e.payer, amount: e.amount });
   }
   for (const e of [...escrows.values()].filter((x) => x.type === 'later' && x.status === 'open' && t >= x.at).sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (room-- <= 0) return;
     escrows.set(e.id, { ...e, status: 'paid', closed: t });
     payouts.push({ kind: 'later', id: e.id, to: e.to, amount: e.amount });
   }

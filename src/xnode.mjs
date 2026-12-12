@@ -25,21 +25,25 @@ import { isProfile, checkProfile } from './profile.mjs';
 import { CAPS_VERSION } from './caps.mjs';
 import { isGuard, isRecover, isRCancel, isGuardKind, checkGuard, checkRecover, checkRCancel } from './guard.mjs';
 import { nickRules, nickHash, xWork } from './nick.mjs';
-import { checkSeal, checkCertificate, checkGenesisValidators, genesisSet, sealKey, proposerFor } from './seal.mjs';
+import { checkSeal, checkCertificate, checkGenesisValidators, genesisSet, sealKey, sealBodyOk, proposerFor, MAX_REWARD_LINES, MAX_DUE_LINES } from './seal.mjs';
 import { stakesOf, nextSet, rewardOuts, topTokens, unbondingFrom } from './stake.mjs';
-import { rulesOf, rewardFor, xpc, fmtDuration, PROTOCOL_VERSION, MAIN } from './params.mjs';
+import { rulesOf, rewardFor, xpc, fmtDuration, PROTOCOL_VERSION, MAIN, MISS_VERSION, STALL_ROUNDS } from './params.mjs';
 import { isProposal, isBallot, isGovKind, checkProposal, checkBallot, tally, verdict, CHANGEABLE } from './gov.mjs';
 import { hash, canon, isHash, isPub, addressOf } from './crypto.mjs';
 import { isRankOp, checkRankOp, applyRank, emptyRanks, copyRanks, describeRankOp, accessOf, titleOf, RANK_NAMES, RANK_ROMAN, LEVELS } from './ranks.mjs';
 import { fmt, subtract, count } from './ranges.mjs';
 import { isEscrow, checkEscrowOp, applyEscrow, emptyEscrows, copyEscrows, heldOf, burnerOf, expireLocks, LOCK_VERSION } from './escrow.mjs';
-import { isTokenOp, checkTokenOp, applyToken, emptyTokens, copyTokens, balanceOf, offersOf, lockedInOffers, curvesOf, lpcfgOf, lockedInLaunch, relaysOf, splitsOf, lockedInSplits, expireSplits, padIdOf } from './tokens.mjs';
+import { isTokenOp, checkTokenOp, applyToken, emptyTokens, copyTokens, balanceOf, offersOf, lockedInOffers, curvesOf, lpcfgOf, lockedInLaunch, relaysOf, splitsOf, lockedInSplits, expireSplits, expireOffers, OFFER_EXPIRY_VERSION, padIdOf } from './tokens.mjs';
 import { quoteBuy, quoteSell, quoteSwap, priceOf, MAX_FEE_BPS, CURVE_TOKENS } from './launch.mjs';
 import { capsOf } from './caps.mjs';
 import { isRandOp, checkRandOp, applyRand, emptyRands } from './rand.mjs';
 import { SNAP_EVERY, writeSnapshot, readSnapshot, restoreState, finalIdsOf, stateDigest } from './snapshot.mjs';
 
 const MAX_ORPHANS = 500;
+// Audit 2026-12 (C-3): payouts of deals and of token actions a proposer takes into one seal (each kind), so a seal of
+// ours stays well inside the mint limit (src/seal.mjs). The rest wait for the next seal, a few seconds later.
+const PAYOUTS_PER_KIND = 10;
+const MAX_RAND_WAITING = 300;   // audit 2026-12 (C-2): randomness records waiting for a seal at once
 const ORPHAN_TTL = 5 * 60_000;
 const MAX_IDS = 2000;
 export const SKEW = 2000;         // allowance for clock differences and network delay
@@ -120,6 +124,10 @@ export class XNode extends EventEmitter {
     this.store = file ? new Store(file) : null; // append-only journals (src/store.mjs)
     this.sealPos = [];               // i → where the seal lies in the journal
     this.keepVotes = 64;             // votes of only the latest seals — in memory, the rest on disk
+    // Memory (December 2026): a seal is ~20 KB, almost all of it the author's hybrid key (twice: proposer and mint.v)
+    // and its signature u. Older seals keep in memory one shared copy of each validator key and no u — sealEntry()
+    // reads the whole seal from the journal when it is served. 24 000 seals: ~500 MB → ~30 MB.
+    this.keyCopies = new Map();
     // Archive: null — the node keeps the votes of all seals (it can give any history and proof for a light client).
     // A number N — votes of only the last N seals and of epoch-change seals; older ones are dropped from disk (compact).
     this.keepRecentVotes = Number.isSafeInteger(keepVotes) && keepVotes >= 64 ? keepVotes : null;
@@ -265,7 +273,21 @@ export class XNode extends EventEmitter {
   }
 
   // Turns to propose for seal (h, r): authors of rounds 0..r. A miss — an author of round k < r that was not rewarded.
+  // The rule of the network's version when the epoch's last seal is applied holds for that whole epoch (the same on
+  // every node: netVersion is part of the sealed state).
   #turnsOf(seal, set, st) {
+    if (this.netVersion >= MISS_VERSION) {
+      if (seal.r >= STALL_ROUNDS) return; // the network was waiting: no turns, no misses
+      const turn = new Set(), miss = new Set();
+      for (let k = 0; k <= seal.r; k++) {
+        const p = proposerFor(set, seal.h, k);
+        const e = st.get(p) ?? { turns: 0, misses: 0 };
+        if (!turn.has(p)) { turn.add(p); e.turns++; }
+        if (k < seal.r && p !== seal.mint.v && !miss.has(p)) { miss.add(p); e.misses++; }
+        st.set(p, e);
+      }
+      return;
+    }
     for (let k = 0; k <= Math.min(seal.r, 1000); k++) {
       const p = proposerFor(set, seal.h, k);
       const e = st.get(p) ?? { turns: 0, misses: 0 };
@@ -596,10 +618,16 @@ export class XNode extends EventEmitter {
       }
       // Audit: a profile and protection settings cost only work — every new key could flood memory.
       // Now — only from accounts that already have something under a seal (≥ 1 XPC), or from validators.
-      if ((isProfile(o) || isGuard(o)) && isPub(o.from)) {
+      // Audit 2026-12 (C-2): randomness records too (they were open to any new key), and at most MAX_RAND_WAITING
+      // of them wait at once (each new one is checked against all waiting ones). Node policy: seal rules do not change,
+      // and an action asked for to check a seal is always taken.
+      if ((isProfile(o) || isGuard(o) || isRandOp(o)) && isPub(o.from) && !this.asked.has(id)) {
         const who = addressOf(o.from);
         if (this.final.balance(who).count < this.rules.minBalanceForSettings && !stakesOf(this.final).has(o.from)) {
-          return { status: 'rejected', error: `profile and guardians need an account with at least ${xpc(this.rules.minBalanceForSettings)}` };
+          return { status: 'rejected', error: `profiles, guardians and randomness records need an account with at least ${xpc(this.rules.minBalanceForSettings)}` };
+        }
+        if (isRandOp(o) && [...this.pool.entries()].filter(([pid, q]) => isRandOp(q) && !this.finalRandIds.has(pid)).length >= MAX_RAND_WAITING) {
+          return { status: 'rejected', error: 'too many randomness records are waiting for a seal: try again in a minute' };
         }
       }
     }
@@ -1532,16 +1560,21 @@ export class XNode extends EventEmitter {
   }
 
   // What can be sealed now: evidence of offences, timely undos, transfers whose window has passed.
+  // Audit 2026-12 (C-2): the limit holds for EVERY kind. Before, only transfers counted: with more than MAX_SEAL_XS
+  // other actions waiting (randomness records cost only work, from any new key) every proposal broke the seal size rule,
+  // nobody could propose a valid seal and the network stopped.
   sealCandidates(limit = 500) {
     const now = Date.now();
     const out = [];
     for (const [id, o] of this.pool) {
+      if (out.length >= limit) break;
       if (isEvidence(o) && !this.finalEvidence.has(id) && !this.isJailed(offenderOf(o), now)) out.push(id);
     }
     // Profiles: one per account per seal.
     {
       const seen = new Set();
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isProfile(o) || this.finalProfileIds.has(id)) continue;
         const owner = addressOf(o.from);
         const cur = this.finalProfiles.get(owner);
@@ -1555,6 +1588,7 @@ export class XNode extends EventEmitter {
     {
       const props = this.#copyProposals(this.finalProposals);
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isGovKind(o) || this.finalGovIds.has(id)) continue;
         try { this.#applyGov(o, now, props); } catch { continue; }
         out.push(id);
@@ -1566,6 +1600,7 @@ export class XNode extends EventEmitter {
       const recovers = new Map(this.finalRecovers);
       const seen = new Set();
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isGuardKind(o) || this.finalGuardIds.has(id)) continue;
         const who = isRecover(o) ? o.account : addressOf(o.from);
         if (seen.has(who)) continue;
@@ -1579,6 +1614,7 @@ export class XNode extends EventEmitter {
       const st = copyRanks(this.finalRanks);
       const ctx = this.#rankCtx();
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isRankOp(o) || this.finalRankIds.has(id)) continue;
         try { applyRank(o, now, st, ctx); } catch { continue; }
         out.push(id);
@@ -1587,26 +1623,33 @@ export class XNode extends EventEmitter {
     // Escrow deals: in turn on a copy of the state. Opening burns the buyer's XPC — so their transfers wait for the next seal.
     const escrowPayers = new Set();
     {
-      let L2 = null;
+      let L2 = null, lines = 0;
       const st = copyEscrows(this.finalEscrows);
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isEscrow(o) || this.finalEscrowIds.has(id)) continue;
         L2 ??= this.final.clone();
         const ctx = { L: L2, maturing: (pid) => this.#maturingAt(L2, pid, now), work: this.config.work, payouts: [], netVersion: this.netVersion };
         const b = burnerOf(o, st);
         try { applyEscrow(o, now, st, ctx); } catch { continue; }
+        if (lines > 0 && lines + ctx.payouts.length > PAYOUTS_PER_KIND) break; // the copies already hold this action: stop here
+        lines += ctx.payouts.length;
         if (b) escrowPayers.add(b.who);
         out.push(id);
       }
     }
     // Tokens: in turn on a copy. Creation burns the fee from XPC — that account's transfers wait for the next seal.
     {
-      let L3 = null;
+      let L3 = null, lines = 0;
       const st = copyTokens(this.finalTokens);
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isTokenOp(o) || this.finalTokenIds.has(id)) continue;
         L3 ??= this.final.clone();
-        try { applyToken(o, now, st, this.#tokenCtx(L3, now)); } catch { continue; }
+        const ctx = this.#tokenCtx(L3, now, undefined, []);
+        try { applyToken(o, now, st, ctx); } catch { continue; }
+        if (lines > 0 && lines + ctx.payouts.length > PAYOUTS_PER_KIND) break;
+        lines += ctx.payouts.length;
         if (o.op === 'create' || o.op === 'launch' || o.op === 'buy' || (o.op === 'swap' && o.a.give === 'XPC') || (o.op === 'offer' && o.a.give === 'XPC') || (o.op === 'take' && offersOf(st).get(o.a.id)?.want === 'XPC')) escrowPayers.add(addressOf(o.from));
         out.push(id);
       }
@@ -1616,6 +1659,7 @@ export class XNode extends EventEmitter {
       const st = new Map(this.finalRands);
       const ctx = this.#randCtx(this.seals.length + 1);
       for (const [id, o] of this.pool) {
+        if (out.length >= limit) break;
         if (!isRandOp(o) || this.finalRandIds.has(id)) continue;
         try { applyRand(o, now, st, ctx); } catch { continue; }
         out.push(id);
@@ -1626,6 +1670,7 @@ export class XNode extends EventEmitter {
     const nickOf = new Map(this.finalNickOf);
     let claims = 0;
     for (const [t, u] of this.undoByTarget) {
+      if (out.length >= limit) break;
       if (this.finalUndos.has(u.z) || this.final.xs.has(t) || this.finalCancelled.has(t) || !this.#onTime(u)) continue;
       out.push(u.z);
     }
@@ -1785,7 +1830,7 @@ export class XNode extends EventEmitter {
     const e = this.epochOf(h);
     const v = draft ? seal.v : seal.mint.v;
     const amount = rewardFor(R, this.lastSealTime(), t, this.finalMinted);
-    const outs = rewardOuts(this.final, { validator: v, amount, commission: this.commissionFor(v, e), startId: this.final.maxToken + 1 });
+    const outs = rewardOuts(this.final, { validator: v, amount, commission: this.commissionFor(v, e), startId: this.final.maxToken + 1, maxLines: MAX_REWARD_LINES });
     if (fees > 0) {
       const start = this.final.maxToken + 1 + amount;
       outs.push({ to: this.feeAddress, ranges: [[start, start + fees - 1]] });
@@ -1793,10 +1838,13 @@ export class XNode extends EventEmitter {
     // A recovery whose delay has passed and which the owner did not cancel: all free tokens of the account (not staked
     // and not still being unlocked) move to the new address — just like the fee: burn and mint the same amount.
     // The nick moves too. Order — by address (the same in all nodes).
+    // Everything the chain pays by itself at this time shares MAX_DUE_LINES lines; what does not fit stays due (C-3).
     const recs = [];
+    let due = MAX_DUE_LINES;
     let next0 = this.final.maxToken + 1 + amount + fees;
     for (const [acc, rec] of [...recovers].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (rec.at > t) continue;
+      if (due <= 0) break;
       let moved = 0;
       for (const u of L.unspent(acc)) {
         const p = L.xs.get(u.parent);
@@ -1810,13 +1858,17 @@ export class XNode extends EventEmitter {
       if (moved > 0) {
         outs.push({ to: rec.r.to, ranges: [[next0, next0 + moved - 1]] });
         next0 += moved;
+        due--;
       }
       recs.push({ account: acc, to: rec.r.to, moved, nick: nick && nickOf.get(rec.r.to) === nick ? nick : null });
     }
     // Shared payments whose time ran out: every payment goes back (open protocol).
-    if (this.netVersion >= CAPS_VERSION) expireSplits(tokens, t, payouts);
+    const acted = payouts.length;
+    if (this.netVersion >= CAPS_VERSION) expireSplits(tokens, t, payouts, due);
     // Hash locks whose time ran out: the XPC go back to the payer (protocol 4).
-    if (this.netVersion >= LOCK_VERSION) expireLocks(escrows, t, payouts);
+    if (this.netVersion >= LOCK_VERSION) expireLocks(escrows, t, payouts, due - (payouts.length - acted));
+    // Swap offers whose time ran out: what they lock goes back to the maker (protocol 5).
+    if (this.netVersion >= OFFER_EXPIRY_VERSION) expireOffers(tokens, t, payouts, due - (payouts.length - acted));
     // Escrow payouts (release / refund): new numbers to the recipient — also at the end, counted in rec.
     for (const p of payouts) {
       outs.push({ to: p.to, ranges: [[next0, next0 + p.amount - 1]] });
@@ -2092,8 +2144,28 @@ export class XNode extends EventEmitter {
   sealEntry(i) {
     const e = this.seals[i];
     if (!e) return null;
-    if (e.votes || !this.store || !this.sealPos[i]) return e;
-    return { seal: e.seal, votes: this.store.sealAt(this.sealPos[i]).votes ?? null };
+    if (!this.store || !this.sealPos[i] || (e.votes && e.seal.u !== undefined)) return e;
+    const d = this.store.sealAt(this.sealPos[i]);
+    return { seal: e.seal.u !== undefined ? e.seal : d.seal, votes: e.votes ?? d.votes ?? null };
+  }
+
+  // The same key text → one string in memory.
+  #oneCopy(k) {
+    if (typeof k !== 'string') return k;
+    const have = this.keyCopies.get(k);
+    if (have !== undefined) return have;
+    if (this.keyCopies.size < 4096) this.keyCopies.set(k, k);
+    return k;
+  }
+
+  // Seal i in its short form (already in the journal): no votes, no signature, shared key copies.
+  #slim(i) {
+    const e = this.seals[i];
+    if (!e || !this.sealPos[i]) return;
+    const { u, ...rest } = e.seal;
+    rest.proposer = this.#oneCopy(rest.proposer);
+    rest.mint = { ...rest.mint, v: this.#oneCopy(rest.mint.v) };
+    this.seals[i] = { seal: rest, votes: null };
   }
 
   // From which height the node has the votes of all seals (below — only epoch-change seals). 1 — archive.
@@ -2104,12 +2176,26 @@ export class XNode extends EventEmitter {
   // State checkpoint (src/snapshot.mjs).
   snapshotNow() {
     if (!this.store) return null;
+    this.#indexTo(this.seals.length); // before the checkpoint: an index that is ahead of it still works, one behind does not
     try {
       const r = writeSnapshot(this, this.store.snapPath);
       this.lastSnapAt = r.h;
       this.log(`checkpoint at seal #${r.h} (${Math.round(r.bytes / 1024)} KB)`);
       return r;
     } catch (e) { this.log(`checkpoint not written: ${e.message}`); return null; }
+  }
+
+  // The index of old seals (src/store.mjs) reaches seal n. A failure only means a slower start next time.
+  #indexTo(n) {
+    if (!this.store || !this.snapshots) return;
+    try { this.store.extendIndex(n, (i) => this.seals[i].seal, (i) => this.sealPos[i]); }
+    catch (e) { this.store.dropIndex(); this.log(`seal index not written: ${e.message}`); }
+  }
+
+  // What a start reads: the seals below the checkpoint from the index, then the journal from there on.
+  *#storedSeals(idx) {
+    if (idx) yield* idx.list;
+    yield* this.store.seals(idx ? idx.end : 0);
   }
 
   stateDigest() { return stateDigest(this); }
@@ -2123,6 +2209,7 @@ export class XNode extends EventEmitter {
     const keep = (i, seal) => recent === null || seal.next !== null || i >= n - recent;
     const pos = this.store.compact(n, (i) => this.sealEntry(i), keep);
     this.sealPos = pos;
+    if (this.lastSnapAt > 0 && this.lastSnapAt <= n) this.#indexTo(this.lastSnapAt);
     for (let i = 0; i < n; i++) if (!keep(i, this.seals[i].seal) && this.seals[i].votes) this.seals[i] = { seal: this.seals[i].seal, votes: null };
     const after = pos.length ? pos[pos.length - 1].off + pos[pos.length - 1].len + 1 : 0;
     this.log(`seal journal rewritten${before ? `: ${Math.round(before / 1048576)} → ${Math.round(after / 1048576)} MB` : ''}${recent === null ? '' : ` (votes kept for the last ${recent} seals and epoch changes)`}`);
@@ -2131,7 +2218,7 @@ export class XNode extends EventEmitter {
 
   #trimVotes() {
     const i = this.seals.length - 1 - this.keepVotes;
-    if (i >= 0 && this.sealPos[i] && this.seals[i].votes) this.seals[i] = { seal: this.seals[i].seal, votes: null };
+    if (i >= 0 && this.sealPos[i] && (this.seals[i].votes || this.seals[i].seal.u !== undefined)) this.#slim(i);
   }
 
   // Audit: dropped transfers and outdated profile versions stayed in memory forever. No seal refers
@@ -2175,7 +2262,10 @@ export class XNode extends EventEmitter {
     try {
       // 1) Checkpoint: is it genuine (its seal h must be in the journal exactly like that).
       let snap = this.snapshots ? readSnapshot(this.store.snapPath, this.net) : null;
-      if (snap) {
+      let idx = snap ? this.store.readIndex(snap.h, { net: this.net, key: snap.seal, keyOf: sealKey, bodyOk: sealBodyOk }) : null;
+      const idxWhy = idx?.error ?? null;
+      if (idxWhy) idx = null;
+      if (snap && !idx) {
         let k = 0, match = false;
         for (const r of this.store.seals()) {
           if (r.error) break;
@@ -2203,7 +2293,7 @@ export class XNode extends EventEmitter {
       // holdTop: the highest seal of OUR chain in the journal that did not load (it continues the loaded chain).
       // Lines of another branch (prev does not follow) do not count.
       let holdTop = 0, tipKey = null, strays = 0;
-      for (const r of this.store.seals()) {
+      for (const r of this.#storedSeals(idx)) {
         if (stopped) {
           if (r.error) break;
           if (tipKey && r.entry?.seal?.prev === tipKey) { tipKey = sealKey(r.entry.seal); holdTop = r.entry.seal.h; }
@@ -2217,6 +2307,7 @@ export class XNode extends EventEmitter {
           for (const id of e.seal.xs) this.sealOf.set(id, i);
           e.seal.mint.outs.forEach((o, j) => this.sealOf.set(makeMint(this.net, e.seal.h, j, o.to, o.ranges).z, i));
           this.sealPos[i] = { off, len };
+          this.#slim(i);
           if (this.seals.length === snap.h) {
             try { restoreState(this, snap, (id) => this.pool.get(id)); this.lastSnapAt = snap.h; }
             catch (err) { stopped = `checkpoint: ${err.message}`; break; }
@@ -2249,7 +2340,7 @@ export class XNode extends EventEmitter {
       if (holdTop > this.seals.length) this.holdUntil = holdTop;
       this.strays = strays;
       if (stopped) this.loadWarning = `loading from disk stopped at ${stopped}: the rest comes from peers${this.holdUntil ? ` (not signing up to #${this.holdUntil}: my journal already has those seals)` : ''}`;
-      this.loadSummary = `from journals in ${((Date.now() - t0) / 1000).toFixed(1)} s: objects ${this.pool.size}, seals ${this.seals.length}${snap ? ` (from checkpoint #${snap.h}, applied ${applied})` : ''}${strays ? ` · skipped ${strays} lines of another branch` : ''}`;
+      this.loadSummary = `from journals in ${((Date.now() - t0) / 1000).toFixed(1)} s: objects ${this.pool.size}, seals ${this.seals.length}${snap ? ` (from checkpoint #${snap.h}${idx ? ' and its index' : ''}, applied ${applied})` : ''}${idxWhy ? ` · index thrown away: ${idxWhy}` : ''}${strays ? ` · skipped ${strays} lines of another branch` : ''}`;
     } finally {
       this.loading = false;
     }
@@ -2258,6 +2349,7 @@ export class XNode extends EventEmitter {
       try { const c = this.compactNow(); if (c) this.loadSummary += ` · journal ${Math.round((c.before ?? 0) / 1048576)} → ${Math.round(c.after / 1048576)} MB`; }
       catch (e) { this.loadWarning = `journal not rewritten: ${e.message}`; }
     }
+    if (!stopped && this.lastSnapAt > 0 && this.store.idxSeals === null) this.#indexTo(this.lastSnapAt); // the first start with the index, or after a damaged one
     if (!stopped && this.snapshots && this.seals.length - this.lastSnapAt >= SNAP_EVERY) this.snapshotNow();
   }
 
@@ -2283,7 +2375,7 @@ export class XNode extends EventEmitter {
     }
     for (const [id, o] of this.pool) this.store.appendPool(o, this.firstSeen.get(id));
     this.seals.forEach((e, i) => { this.sealPos[i] = this.store.appendSeal(e); });
-    for (let i = 0; i < this.seals.length - this.keepVotes; i++) this.seals[i] = { seal: this.seals[i].seal, votes: null };
+    for (let i = 0; i < this.seals.length - this.keepVotes; i++) this.#slim(i);
     renameSync(this.file, this.file + '.migrated');
     this.loadSummary = `moved to journals: objects ${this.pool.size}, seals ${this.seals.length}`;
   }

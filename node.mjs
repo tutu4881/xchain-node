@@ -135,17 +135,34 @@ const TESTNET = Boolean(loadConfig().rules?.testnet);
 const PUBLIC = process.env.XCHAIN_PUBLIC === String(k);
 const LISTEN_PORT = PUBLIC && process.env.PORT ? Number(process.env.PORT) : Number(process.env.XCHAIN_HTTP_PORT) || 9100 + k;
 
+// Who is calling. Audit 2026-12: the FIRST X-Forwarded-For entry is whatever the client wrote there (proxies add theirs
+// at the end), so a limit keyed by it was skipped by sending a new header each time. Now: the header the proxy in front
+// sets and overwrites (XCHAIN_IP_HEADER; default cf-connecting-ip, which Cloudflare always replaces — a node behind
+// no Cloudflare sets XCHAIN_IP_HEADER=none), else the LAST X-Forwarded-For entry (added by the proxy next to us),
+// else the socket. Behind Cloudflare, an address that skips it (a *.up.railway.app domain) still lets a client write
+// that header itself: remove such domains from a public node.
+const IP_HEADER = (process.env.XCHAIN_IP_HEADER ?? 'cf-connecting-ip').trim().toLowerCase();
+function clientIp(req) {
+  const own = IP_HEADER && IP_HEADER !== 'none' ? String(req.headers[IP_HEADER] ?? '').trim() : '';
+  if (own) return own.slice(0, 64);
+  const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return (xff.length ? xff[xff.length - 1] : String(req.socket.remoteAddress ?? '')).slice(0, 64);
+}
+
 // Rate limit per IP (public mode only): POST — 30/min, GET — 300/min.
 const ipHits = new Map();
 function tooMany(req, post) {
   if (!PUBLIC) return false;
-  const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+  const ip = clientIp(req);
   const now = Date.now(), key = ip + (post ? '|p' : '|g');
   const e = ipHits.get(key) ?? { n: 0, t: now };
   if (now - e.t > 60_000) { e.n = 0; e.t = now; }
   e.n++;
   ipHits.set(key, e);
-  if (ipHits.size > 50_000) ipHits.clear();
+  if (ipHits.size > 50_000) { // drop only the windows that are over (a flood of new IPs no longer resets everyone's count)
+    for (const [k2, v] of ipHits) if (now - v.t > 60_000) ipHits.delete(k2);
+    if (ipHits.size > 50_000) ipHits.clear();
+  }
   return e.n > (post ? 30 : 300);
 }
 
@@ -528,8 +545,7 @@ const server = http.createServer(async (req, res) => {
 
     if (route === 'POST /faucet') {
       const { address } = await readBody(req, 10_000);
-      const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
-      const r = await faucet(address, ip);
+      const r = await faucet(address, clientIp(req));
       return send(r.code, r.body);
     }
     if (route === 'POST /x') {
@@ -560,6 +576,13 @@ server.on('error', (e) => { console.error(`HTTP :${LISTEN_PORT} — ${e.message}
 server.listen(LISTEN_PORT, PUBLIC ? '0.0.0.0' : '127.0.0.1', () => {
   if (PUBLIC) console.log(`public node on :${LISTEN_PORT}`);
   node.start();
+  // The process's own memory, in the log: at start and every hour (a host's container figure may count the file cache too).
+  const memLine = () => {
+    const m = process.memoryUsage(), mb = (n) => Math.round(n / 1048576);
+    node.log(`memory: process ${mb(m.rss)} MB · V8 heap ${mb(m.heapUsed)} of ${mb(m.heapTotal)} MB · outside the heap ${mb(m.external)} MB`);
+  };
+  setTimeout(memLine, 60_000).unref();
+  setInterval(memLine, 3_600_000).unref();
   // Signed releases: every node fetches and passes them on to its peers (src/update.mjs);
   // only an installed package (it has build.json) installs them — a source checkout is never overwritten.
   const log = (m) => node.log(m);
