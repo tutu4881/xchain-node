@@ -179,7 +179,9 @@ export function startUpdater({ root, data, log, beforeExit = () => {}, node = nu
       p2p.send(p, { t: 'RELGET', build: f.m.build, i: f.parts.length });
     };
     f.fail = (why) => { clearTimeout(f.timer); if (fetching === f) fetching = null; log(`release ${f.m.build} from ${peer.name}: ${why}`); setTimeout(pull, 5000); };
-    f.done = (pkg) => { clearTimeout(f.timer); fetching = null; offers.delete(f.m.build); keep(f.m, pkg, `peer ${peer.name}`); maybeInstall(f.m, pkg); };
+    f.done = (pkg) => { clearTimeout(f.timer); fetching = null; offers.delete(f.m.build);
+      try { keep(f.m, pkg, `peer ${peer.name}`); maybeInstall(f.m, pkg); } catch (e) { log(`release ${f.m.build}: ${e.message}`); } // the next check tries again
+    };
     log(`release ${f.m.build}: fetching from peer ${peer.name}`);
     f.ask();
   };

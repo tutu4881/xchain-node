@@ -10,9 +10,10 @@
 // Only the name and the address stay open (to see the balance without the password).
 
 import { randomBytes, scryptSync, createCipheriv, createDecipheriv, createHash, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Keypair } from './crypto.mjs';
+import { writeSecret } from './secretfile.mjs';
 
 const ENTROPY_BYTES = 32;
 const CODE_BYTES = ENTROPY_BYTES + 2;                   // + checksum
@@ -108,7 +109,7 @@ export class Keystore {
     const kp = keypairFromEntropy(entropy, name);
     const file = { v: 1, name, address: kp.address, pub: kp.pub, index: 0, crypto: encrypt(entropy, password, kp.address), created: new Date().toISOString() };
     mkdirSync(this.dir, { recursive: true });
-    writeFileSync(this.#path(name), JSON.stringify(file, null, 2));
+    writeSecret(this.#path(name), JSON.stringify(file, null, 2));
     return { address: kp.address, code: toRecoveryCode(entropy) };
   }
 

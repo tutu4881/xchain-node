@@ -46,6 +46,10 @@ const PAYOUTS_PER_KIND = 10;
 const MAX_RAND_WAITING = 300;   // audit 2026-12 (C-2): randomness records waiting for a seal at once
 const ORPHAN_TTL = 5 * 60_000;
 const MAX_IDS = 2000;
+// Objects a peer asked for go out one by one, while it reads them.
+const MAX_WANTS = 10_000;
+const MAX_ASKED = 50_000;       // objects seals need and we wait for
+const FRESH_SEALS = 200;        // objects of the latest seals: peers may lack them, so they are offered to a new peer
 export const SKEW = 2000;         // allowance for clock differences and network delay
 const MAX_FUTURE = 10_000;
 export const MAX_PAST = 10 * 60_000; // a new seal's time is no older than 10 min (an author cannot «slow down» the network clock)
@@ -119,6 +123,7 @@ export class XNode extends EventEmitter {
     this.sealOf = new Map();         // id → seal index in this.seals
     this.lastFinalAt = 0;
     this.asked = new Map();
+    this.invited = new Map();        // id → when we asked a peer for an object it offered (INV)
     this.events = [];
     this.loading = false;
     this.store = file ? new Store(file) : null; // append-only journals (src/store.mjs)
@@ -142,6 +147,8 @@ export class XNode extends EventEmitter {
     this.p2p.on('peer:validator', (p) => this.log(`${p.name ?? p.id} proved by signature: validator ${this.validatorName(p.validator)}`));
     this.p2p.on('peer:down', (p, why) => this.log(`${p.name ?? p.id} disconnected${why ? ` (${why})` : ''}`));
     this.p2p.on('msg', (p, m) => { if (!this.consensus.handle(p, m)) this.#onMessage(p, m); });
+    this.p2p.on('room', (p) => this.#give(p));
+    this.p2p.trusted = (pub) => Boolean(this.validatorsFor(this.seals.length + 1)?.some((v) => v.pub === pub));
     this.#load();
     setInterval(() => this.#expireOrphans(), 10_000).unref();
     setInterval(() => this.#prune(), 60_000).unref();
@@ -606,11 +613,12 @@ export class XNode extends EventEmitter {
     // (needed to check a seal) is taken with the base work.
     if (!this.loading) {
       const now = Date.now();
-      this.arrivals.push(now);
+      // Only what paid the base work counts as load.
+      const got = Number.isSafeInteger(o.i) ? zeroBits(workHash(id, o.i)) : 0;
+      if (got >= this.config.work) this.arrivals.push(now);
       if (this.arrivals.length > 50_000 || this.arrivals[0] < now - 30_000) this.arrivals = this.arrivals.filter((a) => a > now - 30_000);
       if (!this.asked.has(id) && Number.isSafeInteger(o.i)) {
         const need = this.requiredBits(now) + (o.nick?.op === 'claim' ? xWork(o, 0, this.nickRules) : 0);
-        const got = zeroBits(workHash(id, o.i));
         if (got < need) {
           if (!from) this.log(`${src}: not enough work (${got} bits, ${need} needed now): the network is busy`);
           return { status: 'rejected', error: `not enough work: ${got} bits, the network asks for ${need} now (GET /work)`, need };
@@ -1455,6 +1463,8 @@ export class XNode extends EventEmitter {
 
   #admit(o, from) {
     this.pool.set(o.z, o);
+    this.asked.delete(o.z); // here now: these two lists hold only what is on its way
+    this.invited.delete(o.z);
     if (!this.firstSeen.has(o.z)) this.firstSeen.set(o.z, Date.now());
     if (this.store && !this.loading) this.store.appendPool(o, this.firstSeen.get(o.z));
     if (isUndo(o) && !this.undoByTarget.has(o.target)) this.undoByTarget.set(o.target, o);
@@ -1466,9 +1476,21 @@ export class XNode extends EventEmitter {
 
   requestX(ids) {
     const now = Date.now();
-    const want = ids.filter((id) => !this.pool.has(id) && now - (this.asked.get(id) ?? 0) > 2000);
+    const want = [];
+    // What a seal needs may be here already, waiting for a parent. Then the parent is what we ask for — and take as asked:
+    // the limits for uninvited transfers do not hold for it.
+    const need = new Set(ids);
+    for (const id of need) { // grows while we go: a parent may be waiting too
+      if (need.size >= MAX_IDS) break;
+      for (const p of this.orphans.get(id)?.waiting ?? []) need.add(p);
+    }
+    for (const id of need) {
+      if (this.pool.has(id)) continue;
+      const last = Math.max(this.asked.get(id) ?? 0, this.invited.get(id) ?? 0); // a peer that offered it was asked already
+      if (now - last > 2000) { if (!this.orphans.has(id)) want.push(id); this.asked.set(id, now); } else if (!this.asked.has(id)) this.asked.set(id, last);
+    }
+    while (this.asked.size > MAX_ASKED) this.asked.delete(this.asked.keys().next().value);
     if (!want.length) return;
-    for (const id of want) this.asked.set(id, now);
     this.p2p.broadcast({ t: 'GET', ids: want.slice(0, MAX_IDS) });
   }
 
@@ -1938,6 +1960,12 @@ export class XNode extends EventEmitter {
   finalize(seal, votes) {
     const res = this.checkSealContent(seal);
     if (!res.ok) throw new Error(`seal #${seal.h} does not fit: ${res.error ?? 'objects missing'}`);
+    // From here on the state changes step by step. If a step fails, the node must stop and load again from its journal
+    // (p2p.mjs lets errors marked «fatal» through), never go on with half a seal.
+    try { this.#commitSeal(seal, votes, res); } catch (e) { if (e && typeof e === 'object') e.fatal = true; throw e; }
+  }
+
+  #commitSeal(seal, votes, res) {
     this.final = res.L;
     this.finalCancelled = res.cancelled;
     this.finalJailed = res.jailed;
@@ -2089,8 +2117,24 @@ export class XNode extends EventEmitter {
 
   #onPeerUp(peer) {
     this.log(`connected to ${peer.name} (${peer.addr ?? peer.ip}) `);
-    const ids = [...this.pool.keys()];
+    // What waits for a seal and what was sealed lately. Older objects are offered together with their seals (SEALGET).
+    const since = this.seals.length - FRESH_SEALS;
+    const ids = [...this.pool.keys()].filter((id) => (this.sealOf.get(id) ?? Infinity) >= since);
     for (let k = 0; k < ids.length; k += MAX_IDS) this.p2p.send(peer, { t: 'INV', ids: ids.slice(k, k + MAX_IDS) });
+  }
+
+  // Send a peer the objects it asked for, while it reads them and the budget allows.
+  #give(peer) {
+    if (!peer.wants?.size) return;
+    for (const id of peer.wants) {
+      if (peer.dropped || !this.p2p.room(peer)) return; // goes on when there is room (the event 'room')
+      peer.wants.delete(id);
+      const x = this.pool.get(id);
+      if (!x) continue;
+      const at = this.sealOf.get(id);
+      if (!this.consensus.mayServe(peer, at === undefined || at >= this.seals.length - FRESH_SEALS)) continue;
+      this.consensus.served(peer, this.p2p.send(peer, { t: 'X', x }));
+    }
   }
 
   #onMessage(peer, m) {
@@ -2100,22 +2144,23 @@ export class XNode extends EventEmitter {
         return;
       case 'INV': {
         if (!Array.isArray(m.ids)) return this.p2p.strike(peer, 'bad INV');
-        const want = m.ids.slice(0, MAX_IDS).filter((id) => isHash(id) && id !== this.net && !this.pool.has(id) && !this.orphans.has(id));
+        const now = Date.now();
+        if (now - (peer.invSince ?? 0) >= 1000) { peer.invSince = now; peer.invs = 0; }
+        if (++peer.invs > 20) return; // a full list is one message per 2000 objects
+        const want = [...new Set(m.ids.slice(0, MAX_IDS))].filter((id) => isHash(id) && id !== this.net && !this.pool.has(id) && !this.orphans.has(id) && now - (this.invited.get(id) ?? 0) > 2000);
         if (want.length) {
-          this.log(`${peer.name ?? peer.id} has ${want.length} objects I lack: requesting`);
+          if (now - (peer.invLog ?? 0) > 10_000) { peer.invLog = now; this.log(`${peer.name ?? peer.id} has ${want.length} objects I lack: requesting`); }
+          if (this.invited.size > 50_000) this.invited.clear();
+          for (const id of want) this.invited.set(id, now);
           this.p2p.send(peer, { t: 'GET', ids: want });
         }
         return;
       }
       case 'GET': {
         if (!Array.isArray(m.ids)) return this.p2p.strike(peer, 'bad GET');
-        // Audit: one GET could make the node give up to 2000 objects (≈ 30 MB). Now — no more than 4 times/s per peer.
-        const now = Date.now();
-        peer.gets = (peer.gets ?? []).filter((t) => now - t < 1000);
-        if (peer.gets.length >= 4) return;
-        peer.gets.push(now);
-        const want = new Set(m.ids.slice(0, MAX_IDS));
-        for (const id of want) { const x = this.pool.get(id); if (x) this.p2p.send(peer, { t: 'X', x }); }
+        peer.wants ??= new Set();
+        for (const id of m.ids.slice(0, MAX_IDS)) { if (peer.wants.size >= MAX_WANTS) break; if (this.pool.has(id)) peer.wants.add(id); }
+        this.#give(peer);
         return;
       }
       case 'REL': case 'RELGET': case 'RELPART': // signed releases between nodes (src/update.mjs)

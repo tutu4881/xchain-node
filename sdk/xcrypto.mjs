@@ -687,7 +687,9 @@ export async function buildRecover({ net, work, account, to }, { onProgress } = 
   const z = hash(canon(body));
   return { ...body, sigs: [], z, i: await doWork(z, work, onProgress) };
 }
+// The request comes from another guardian: z must be the hash of what it says, or one would sign something else than shown.
 export async function addRecoverSig(r, kp) {
+  if (hash(canon({ v: r.v, kind: r.kind, net: r.net, account: r.account, to: r.to, time: r.time })) !== r.z) throw new Error('the request does not match its z');
   if (r.sigs.some((s) => s.by === kp.pub)) return r;
   return { ...r, sigs: [...r.sigs, await cosign(kp, 'recover', r.z)].sort((a, b) => (a.by < b.by ? -1 : 1)) };
 }

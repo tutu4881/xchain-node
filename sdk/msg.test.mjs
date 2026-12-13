@@ -2,7 +2,7 @@
 //   keys from the 24 words, sealing and opening, forgery, a box for someone else, and the relay (proof of work, owner only)
 import * as C from './xcrypto.mjs';
 import { msgKeysFrom, seal, open, signMessage, verifyMessage, mailboxOf, putDigest, authFor } from './msg.mjs';
-import { createRelay } from './relay.mjs';
+import { createRelay, relayHandler } from './relay.mjs';
 
 let pass = 0, fail = 0;
 const yes = (name, cond, extra = '') => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.log(`  ✗ ${name}${extra ? ': ' + extra : ''}`); } };
@@ -67,6 +67,26 @@ await relay.handle('/ack', { auth: await authFor(bob, mb, 'ack'), ids: [got.json
 const after = await relay.handle('/fetch', { auth: await authFor(bob, mb, 'fetch'), since: 0 });
 yes('after ack the mailbox is empty', after.json.items.length === 0);
 relay.close();
+
+// floods: one proof of work keeps one box, and all boxes together have a limit
+{
+  const small = createRelay({ keysOf: async () => null, workBits: 8, maxBytes: 3 * JSON.stringify(box).length });
+  const i = await work(box);
+  const a = await small.handle('/put', { mailbox: mb, box, i });
+  const b = await small.handle('/put', { mailbox: mb, box, i });
+  yes('the same box twice is kept once', a.json.id === b.json.id && small.stats().boxes === 1);
+  let full = 0;
+  for (let k = 0; k < 5; k++) { const other = { ...box, k }; if ((await small.handle('/put', { mailbox: mb, box: other, i: await work(other) })).status === 503) full++; }
+  yes('a full relay refuses more and keeps what it has', full === 4 - small.stats().boxes + 2 && small.stats().bytes <= 3 * JSON.stringify(box).length, JSON.stringify(small.stats()));
+  small.close();
+}
+// a connection cut off half way: the request ends, nothing is thrown into the server
+{
+  let gone = false;
+  const req = { url: '/msg/put', method: 'POST', async *[Symbol.asyncIterator]() { yield Buffer.from('{"mail'); throw new Error('aborted'); } };
+  const done = await relayHandler(relay)(req, { writeHead() { return this; }, end() {}, destroy() { gone = true; } });
+  yes('a request cut off half way ends quietly', done === true && gone);
+}
 
 console.log(`\n${fail ? '\x1b[31m' : '\x1b[32m'}✓ ${pass} passed, ${fail} failed\x1b[0m`);
 process.exit(fail ? 1 : 0);

@@ -16,6 +16,7 @@ import { fmt, count } from './src/ranges.mjs';
 import { senderOf, outputsOf } from './src/x.mjs';
 import { PROTOCOL_VERSION, TICKER, UNIT } from './src/params.mjs';
 import { addressOf as addressOfPub } from './src/crypto.mjs';
+import { parseJson } from './src/wire.mjs';
 import { startUpdater, confirmWhenHealthy, walletDir, WALLET_FILES } from './src/update.mjs';
 import { currentBuild } from './src/release.mjs';
 import { ROOT, DATA, MAX_NODES, tcpPort, loadConfig, listWallets, allNames, resolveAddress, makeNameOf, loadValidatorKey, listValidatorKeys, loadWallet } from './src/common.mjs';
@@ -76,7 +77,7 @@ function readBody(req, limit = 1_000_000) {
       if (size > limit) { reject(new Error('request too large')); req.destroy(); } else chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('bad JSON')); }
+      try { resolve(chunks.length ? parseJson(Buffer.concat(chunks)) : {}); } catch { reject(new Error('bad JSON')); }
     });
     req.on('error', reject);
   });
@@ -139,7 +140,7 @@ const LISTEN_PORT = PUBLIC && process.env.PORT ? Number(process.env.PORT) : Numb
 // at the end), so a limit keyed by it was skipped by sending a new header each time. Now: the header the proxy in front
 // sets and overwrites (XCHAIN_IP_HEADER; default cf-connecting-ip, which Cloudflare always replaces — a node behind
 // no Cloudflare sets XCHAIN_IP_HEADER=none), else the LAST X-Forwarded-For entry (added by the proxy next to us),
-// else the socket. Behind Cloudflare, an address that skips it (a *.up.railway.app domain) still lets a client write
+// else the socket. Behind Cloudflare, an address that skips it (another domain of the host) still lets a client write
 // that header itself: remove such domains from a public node.
 const IP_HEADER = (process.env.XCHAIN_IP_HEADER ?? 'cf-connecting-ip').trim().toLowerCase();
 function clientIp(req) {
@@ -211,7 +212,16 @@ function historyItem(o) {
   };
 }
 
-const server = http.createServer(async (req, res) => {
+// One request can spoil only itself: whatever goes wrong while it is handled, the node keeps running.
+const server = http.createServer((req, res) => {
+  handle(req, res).catch(() => {
+    if (res.headersSent || res.destroyed) return res.destroy();
+    res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'bad request' }));
+  });
+});
+
+async function handle(req, res) {
   const origin = req.headers.origin;
   const send = (code, body, type = 'application/json; charset=utf-8') => {
     res.writeHead(code, { 'content-type': type });
@@ -570,9 +580,10 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     return send(400, { error: e.message });
   }
-});
+}
 
-server.on('error', (e) => { console.error(`HTTP :${LISTEN_PORT} — ${e.message}`); process.exit(1); });
+// The port is taken: there is nothing to run. Later (too many open connections, say) the node goes on without it.
+server.on('error', (e) => { console.error(`HTTP :${LISTEN_PORT} — ${e.message}`); if (!server.listening) process.exit(1); });
 server.listen(LISTEN_PORT, PUBLIC ? '0.0.0.0' : '127.0.0.1', () => {
   if (PUBLIC) console.log(`public node on :${LISTEN_PORT}`);
   node.start();

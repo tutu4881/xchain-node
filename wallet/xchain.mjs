@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // xchain 1.3.0 — the console wallet in one file (app + SDK). Built by tools/pack-cli.mjs; the sources are app/ and sdk/.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -968,7 +968,9 @@ async function buildRecover({ net, work, account, to }, { onProgress } = {}) {
   const z = hash(canon(body));
   return { ...body, sigs: [], z, i: await doWork(z, work, onProgress) };
 }
+// The request comes from another guardian: z must be the hash of what it says, or one would sign something else than shown.
 async function addRecoverSig(r, kp) {
+  if (hash(canon({ v: r.v, kind: r.kind, net: r.net, account: r.account, to: r.to, time: r.time })) !== r.z) throw new Error('the request does not match its z');
   if (r.sigs.some((s) => s.by === kp.pub)) return r;
   return { ...r, sigs: [...r.sigs, await cosign(kp, 'recover', r.z)].sort((a, b) => (a.by < b.by ? -1 : 1)) };
 }
@@ -1703,8 +1705,13 @@ class XChain {
     if (!g.recovery) fail('NOT_FOUND', 'There is no recovery request for this account');
     return this.#post(await C.buildRCancel(kp, { net: info.net, work: await this.#bits(), target: g.recovery.z }, { onProgress }));
   }
-  /** A guardian's second signature over a transfer (X) above the owner's daily limit: returns the X with co filled in. */
-  async cosignX(account, x) { return { ...x, co: await C.cosign(account._keypair(), 'x', x.z) }; }
+  /** A guardian's second signature over a transfer (X) above the owner's daily limit: returns the X with co filled in.
+   *  The X comes from somebody else: show who pays whom and how much, and only then sign. Its z must be the hash of that. */
+  async cosignX(account, x) {
+    const { co, z, u, i, ...body } = x ?? {};
+    if (C.hash(C.canon(body)) !== z || body.net !== (await this.info()).net) fail('BAD_X', 'This transfer does not match its z, or it is from another network');
+    return { ...x, co: await C.cosign(account._keypair(), 'x', x.z) };
+  }
   /** Profile of an address or @nick: { address, nick, profile, pending }. */
   async profile(who) {
     const r = await this.#req(`/profile/${encodeURIComponent(who)}`);
@@ -4159,8 +4166,11 @@ function saveCfg(c) { mkdirSync(HOME, { recursive: true }); writeFileSync(CFG_FI
 const walletFile = (name) => join(HOME, 'wallets', `${name}.json`);
 function saveWallet(name, blob) {
   mkdirSync(join(HOME, 'wallets'), { recursive: true });
-  writeFileSync(walletFile(name), JSON.stringify(blob));
-  try { chmodSync(walletFile(name), 0o600); } catch { /* windows */ }
+  // readable by its owner only, and written whole: a power cut leaves the old file or the new one, never half a wallet
+  const tmp = `${walletFile(name)}.${process.pid}.new`;
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, JSON.stringify(blob), { mode: 0o600, flag: 'wx', flush: true });
+  renameSync(tmp, walletFile(name));
 }
 
 let cfg = loadCfg();

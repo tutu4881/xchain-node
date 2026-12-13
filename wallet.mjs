@@ -9,7 +9,8 @@ import { newEntropy, fromRecoveryCode, toRecoveryCode, MIN_PASSWORD } from './sr
 import { toWords, fromWords, looksLikeWords } from './src/words.mjs';
 import { Keypair, addressOf } from './src/crypto.mjs';
 import { makeProposal, makeBallot, CHANGEABLE } from './src/gov.mjs';
-import { makeGuard, cosign, makeRecover, addRecoverSig, makeRCancel, toText, fromText, isGuard, isRecover } from './src/guard.mjs';
+import { makeGuard, checkGuard, cosign, makeRecover, addRecoverSig, makeRCancel, toText, fromText, isGuard, isRecover } from './src/guard.mjs';
+import { checkX } from './src/x.mjs';
 
 const keypairOk = (entropy, address) => new Keypair('check', entropy).address === address;
 import { buildX } from './src/lattice.mjs';
@@ -458,9 +459,15 @@ ${C.green}xchain · wallet${C.reset}
     const o = fromText(text);
     const kind = isGuard(o) ? 'guard' : Array.isArray(o.moves) ? 'x' : null;
     if (!kind) throw new Error('this is neither a transfer nor a protection change');
+    // The line comes from somebody else: what is shown below must be exactly what gets signed (z is its hash).
+    if (kind === 'x') checkX(o, 0); else checkGuard(o, 0);
+    if (o.net !== loadConfig().genesis.z) throw new Error('this line is from another network');
     const owner = addressOf(o.from);
+    if (kind === 'x' && o.nick) console.log(`  ${C.yellow}with a nick action: ${o.nick.op === 'buy' ? `buys @${o.nick.offer?.name}` : `${String(o.nick.op)} @${String(o.nick.name ?? '')}`}${C.reset}`);
+    if (kind === 'x' && o.lock) console.log(`  staked on ${validatorLabel(o.lock)}`);
+    if (kind === 'x' && o.memo) console.log(`  memo: ${o.memo}`);
     console.log(kind === 'x'
-      ? `  ${nameOf(owner)} asks to send ${xpc(o.moves.flatMap((m) => m.ranges).reduce((s, [a, b]) => s + b - a + 1, 0))} to ${nameOf(o.to)}`
+      ? `  ${nameOf(owner)} asks to send ${xpc(o.moves.flatMap((m) => m.ranges).reduce((s, [a, b]) => s + b - a + 1, 0))} to ${nameOf(o.to)}  ${C.dim}${o.to}${C.reset}`
       : `  ${nameOf(owner)} wants to change protection: guardians ${o.guardians.map(nameOf).join(', ') || '—'}, limit ${o.limit === null ? 'none' : xpc(o.limit)}`);
     const { kp } = await unlock(name);
     const r = await api(n, '/x', { ...o, co: cosign(kp, kind, o.z) });
@@ -479,6 +486,8 @@ ${C.green}xchain · wallet${C.reset}
         ? makeRecover({ net: cfg.genesis.z, account: resolveAddress(flags.account), to: resolveAddress(flags.to) }, cfg.work)
         : fromText(text);
       if (!isRecover(r)) throw new Error('this is not a recovery request');
+      if (r.net !== cfg.genesis.z) throw new Error('this request is from another network');
+      console.log(`  this signature helps move EVERYTHING of ${C.yellow}${nameOf(r.account)}${C.reset} ${C.dim}${r.account}${C.reset}\n  to ${C.yellow}${nameOf(r.to)}${C.reset} ${C.dim}${r.to}${C.reset}\n  ${C.dim}ask the owner in person or by phone before you sign${C.reset}`);
       const { kp } = await unlock(name);
       r = addRecoverSig(r, kp);
       const g = await api(n, `/guard/${r.account}`);

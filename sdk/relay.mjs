@@ -16,11 +16,17 @@ import { putDigest, authDigest, mailboxOf } from './msg.mjs';
 const MAX_BOX = 90_000;      // bytes of JSON (64 KB padded text + keys + base64)
 const AUTH_SKEW = 5 * 60_000;
 
-export function createRelay({ file = null, keysOf, workBits = 14, ttlDays = 30, maxPerMailbox = 500, maxMailboxes = 200_000 } = {}) {
+export function createRelay({ file = null, keysOf, workBits = 14, ttlDays = 30, maxPerMailbox = 500, maxMailboxes = 200_000, maxBytes = 256 * 1024 * 1024 } = {}) {
   if (typeof keysOf !== 'function') throw new Error('keysOf(address) is needed: it reads the messenger keys from the chain');
-  const boxes = new Map(); // mailbox → [{ id, at, box }]
+  const boxes = new Map(); // mailbox → [{ id, at, box, n: its size, d: its digest }]
+  let bytes = 0;           // of all boxes together: the relay shares its memory with the site it runs in
+  const keepList = (m, list) => {
+    for (const b of boxes.get(m) ?? []) bytes -= b.n;
+    for (const b of list) bytes += (b.n ??= JSON.stringify(b.box).length);
+    if (list.length) boxes.set(m, list); else boxes.delete(m);
+  };
   if (file && existsSync(file)) {
-    try { for (const [m, list] of JSON.parse(readFileSync(file, 'utf8'))) boxes.set(m, list); } catch { /* a broken file starts empty */ }
+    try { for (const [m, list] of JSON.parse(readFileSync(file, 'utf8'))) keepList(m, list); } catch { /* a broken file starts empty */ }
   }
   let dirty = false;
   const save = () => {
@@ -35,7 +41,7 @@ export function createRelay({ file = null, keysOf, workBits = 14, ttlDays = 30, 
     const old = Date.now() - ttlDays * 86_400_000;
     for (const [m, list] of boxes) {
       const keep = list.filter((b) => b.at > old);
-      if (keep.length !== list.length) { dirty = true; if (keep.length) boxes.set(m, keep); else boxes.delete(m); }
+      if (keep.length !== list.length) { dirty = true; keepList(m, keep); }
     }
   };
   const bad = (status, error) => ({ status, json: { error } });
@@ -60,14 +66,19 @@ export function createRelay({ file = null, keysOf, workBits = 14, ttlDays = 30, 
         if (path === '/put') {
           const { mailbox, box, i } = body ?? {};
           if (!/^[0-9a-f]{32}$/.test(mailbox ?? '') || !box || typeof box !== 'object') return bad(400, 'mailbox and box are needed');
-          if (JSON.stringify(box).length > MAX_BOX) return bad(413, 'the box is too large');
+          const n = JSON.stringify(box).length;
+          if (n > MAX_BOX) return bad(413, 'the box is too large');
           if (!Number.isSafeInteger(i) || C.zeroBits(C.hash(putDigest(mailbox, box) + ':' + i)) < workBits) return bad(400, `proof of work: ${workBits} bits`);
           const list = boxes.get(mailbox) ?? [];
           if (!boxes.has(mailbox) && boxes.size >= maxMailboxes) return bad(503, 'the relay is full');
+          // the same box again (a sender's retry, or one proof of work used many times) is kept once
+          const d = putDigest(mailbox, box);
+          const twin = list.find((b) => (b.d ??= putDigest(mailbox, b.box)) === d);
+          if (twin) return { status: 200, json: { ok: true, id: twin.id } };
           if (list.length >= maxPerMailbox) return bad(507, 'this mailbox is full: the owner has not read it');
+          if (bytes + n > maxBytes) return bad(503, 'the relay is full');
           const id = C.toHex(C.randomBytes(12));
-          list.push({ id, at: Date.now(), box });
-          boxes.set(mailbox, list);
+          keepList(mailbox, [...list, { id, at: Date.now(), box, n, d }]);
           dirty = true;
           return { status: 200, json: { ok: true, id } };
         }
@@ -75,14 +86,14 @@ export function createRelay({ file = null, keysOf, workBits = 14, ttlDays = 30, 
           const why = await owner(body?.auth, 'fetch');
           if (why) return bad(403, why);
           const since = Number(body.since) || 0;
-          return { status: 200, json: { items: (boxes.get(body.auth.mailbox) ?? []).filter((b) => b.at > since) } };
+          return { status: 200, json: { items: (boxes.get(body.auth.mailbox) ?? []).filter((b) => b.at > since).map(({ id, at, box }) => ({ id, at, box })) } };
         }
         if (path === '/ack') {
           const why = await owner(body?.auth, 'ack');
           if (why) return bad(403, why);
           const ids = new Set(Array.isArray(body.ids) ? body.ids : []);
           const list = (boxes.get(body.auth.mailbox) ?? []).filter((b) => !ids.has(b.id));
-          if (list.length) boxes.set(body.auth.mailbox, list); else boxes.delete(body.auth.mailbox);
+          keepList(body.auth.mailbox, list);
           dirty = true;
           return { status: 200, json: { ok: true } };
         }
@@ -92,13 +103,15 @@ export function createRelay({ file = null, keysOf, workBits = 14, ttlDays = 30, 
     },
     flush() { dirty = true; save(); },
     close() { clearInterval(timer); save(); },
-    stats: () => ({ mailboxes: boxes.size, boxes: [...boxes.values()].reduce((n, l) => n + l.length, 0) }),
+    stats: () => ({ bytes, mailboxes: boxes.size, boxes: [...boxes.values()].reduce((n, l) => n + l.length, 0) }),
   };
 }
 
 // A ready mount for node:http (or Express: app.post('/msg/:op', express.json({ limit: '128kb' }), …)).
 export function relayHandler(relay, prefix = '/msg') {
-  return async (req, res, next) => {
+  // a connection cut off half way ends this request only, never the server it runs in
+  return (req, res, next) => serve(req, res, next).catch(() => { res.destroy(); return true; });
+  async function serve(req, res, next) {
     const path = req.url.split('?')[0];
     if (!path.startsWith(prefix + '/')) return next ? next() : false;
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
@@ -113,5 +126,5 @@ export function relayHandler(relay, prefix = '/msg') {
     res.writeHead(r.status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors });
     res.end(JSON.stringify(r.json));
     return true;
-  };
+  }
 }

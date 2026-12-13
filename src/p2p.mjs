@@ -14,29 +14,45 @@
 // The peer checks it and knows for sure: this very validator is on the other end (not just anyone calling itself «node1»).
 // The signature is bound to the identity key, so someone else's VALID cannot be forwarded — AUTH proves the identity key is theirs.
 //
-// Protection from eclipse and flooding: ≤ 64 connections, ≤ 4 incoming from one IP (except localhost), bootstrap nodes
-// are always on the dial list, outgoing ≥ 8, known addresses ≤ 256, handshake ≤ 8 s.
+// Places, addresses and limits:
+//   • places: ≤ 48 incoming (≤ 4 from one IP), the rest of the 64 are kept for connections this node opens. When the
+//     incoming places are full, a new connection takes the place of one that is neither a validator nor long connected;
+//   • an address counts as connected only when THIS node dialed it and knows which identity answers there;
+//   • addresses heard from peers must be public, are forgotten after 5 failed tries, and never push out an address that
+//     worked. Addresses that worked are kept on disk, so a restart does not depend on the bootstrap nodes alone;
+//   • a peer that does not read what it asked for is dropped before it fills the memory;
+//   • an error while handling a message drops that peer, not the node.
 //
 // Events:  'peer:up' (peer)   'peer:down' (peer, why)   'msg' (peer, msg)   'log' (text)
 
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { lookup } from 'node:dns';
 import { dirname } from 'node:path';
 import {
   generateKeyPairSync, createPublicKey, createPrivateKey, diffieHellman, encapsulate, decapsulate,
   hkdfSync, createHash, createCipheriv, createDecipheriv, sign, verify,
 } from 'node:crypto';
-import { encode, FrameReader, PROTO } from './wire.mjs';
+import { encode, parseJson, FrameReader, PROTO, MAX_FRAME, MAX_PLAIN } from './wire.mjs';
 import { hash, verifySig, isPub, isHex } from './crypto.mjs';
 
 // What a validator signs to bind the node's identity key to itself.
 export const nodeClaimZ = (netId, idPub) => hash(`xchain/node-id/v1|${netId}|${Buffer.from(idPub).toString('hex')}`);
 
 const MAX_KNOWN = 256;
+const MAX_PER_HOST = 4;      // known addresses of one host
 const MAX_SOCKETS = 64;
+const MAX_IN = 48;           // incoming; the rest is for connections this node opens
 const MAX_PER_IP = 4;
 const WANT_OUT = 8;
+const OLD_FRIENDS = 8;       // the longest-connected incoming peers keep their places
+const HANDSHAKE_GRACE = 3000;
+const TRIES = 5;             // an address that never answered is forgotten after this many tries
+const MAX_GOSSIP = 8;        // PEERS messages taken from one connection (a node sends one)
+const ROOM = 2 * 1048576;             // less than this waiting in the socket → room for more bulk data
+export const MAX_QUEUE = 24 * 1048576; // more than this waiting → the peer does not read: dropped
+const MAX_QUEUE_ALL = 128 * 1048576;   // all peers together
 const NAME_RE = /^[a-z0-9_.-]{1,32}$/i;
 const X_SPKI = Buffer.from('302a300506032b656e032100', 'hex');
 const ED_SPKI = Buffer.from('302a300506032b6570032100', 'hex');
@@ -53,7 +69,38 @@ export const parseAddr = (a) => {
 // A public node API others may call: https only, a plain host name, an optional port, nothing else.
 export const isApiUrl = (u) => typeof u === 'string' && u.length <= 120 && /^https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?\/?$/i.test(u);
 const sha = (b) => createHash('sha256').update(b).digest();
-const local = (ip) => /^(127\.|::1$|::ffff:127\.)/.test(ip ?? '');
+const plain = (s) => String(s).slice(0, 120).replace(/[^\x20-\x7e]/g, '?'); // a peer's text in our log
+const v4of = (ip) => /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip ?? '')?.[1] ?? ip ?? '';
+const local = (ip) => /^(127\.|::1$)/.test(v4of(ip));
+
+// Addresses that are not on the public internet. 100.64.0.0/10 is what a proxy or a carrier NAT shows.
+const INNER = new net.BlockList();
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24],
+  ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]]) INNER.addSubnet(a, n, 'ipv4');
+export function isPublicIp(raw) {
+  const ip = v4of(raw), v = net.isIP(ip);
+  if (v === 4) return !INNER.check(ip, 'ipv4');
+  return v === 6 && /^[23][0-9a-f]{3}:/i.test(ip) && !/^2002:/i.test(ip); // 2000::/3 without 6to4
+}
+// May an address heard from a peer be dialed: a public IP or an ordinary host name (127.1 or 2130706433 are not names).
+const publicHost = (host) => (net.isIP(host) ? isPublicIp(host)
+  : /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/i.test(host) && !/\.(local|localhost|localdomain|internal|intranet|lan|home|arpa|test|invalid|example)$/i.test(host));
+// …and the name must not lead inside either.
+const publicLookup = (host, opts, done) => lookup(host, opts, (err, addr, family) => {
+  const list = Array.isArray(addr) ? addr.map((a) => a.address) : [addr];
+  if (!err && !list.every(isPublicIp)) return done(Object.assign(new Error('not a public address'), { code: 'EPRIVATE' }));
+  return done(err, addr, family);
+});
+// Who shares the limit of connections from one place: an IPv4 address, or an IPv6 /64 (one customer gets a whole /64).
+// Addresses that are not public belong to a proxy in front of us: everyone comes from there, so there is no limit per address.
+export function ipGroup(raw) {
+  const ip = v4of(raw);
+  if (!isPublicIp(ip)) return null;
+  if (net.isIP(ip) === 4) return ip;
+  const [left, right] = ip.toLowerCase().split('::');
+  const a = left ? left.split(':') : [], b = right ? right.split(':') : [];
+  return [...a, ...Array(Math.max(0, ip.includes('::') ? 8 - a.length - b.length : 0)).fill('0'), ...b].slice(0, 4).map((h) => h.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
 
 // Node identity key: Ed25519, kept next to the node's data.
 function loadIdentity(file) {
@@ -65,7 +112,7 @@ function loadIdentity(file) {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   if (file) {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ pkcs8: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64') }));
+    writeFileSync(file, JSON.stringify({ pkcs8: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64') }), { mode: 0o600 });
   }
   return { privateKey, pub: publicKey.export({ type: 'spki', format: 'der' }).subarray(-32) };
 }
@@ -86,15 +133,33 @@ export class P2P extends EventEmitter {
     this.identity = loadIdentity(identityFile);
     this.id = peerIdOf(this.identity.pub);
     this.claim = null;        // { pub, u } — validator key signature over the identity key (bindValidator)
-    this.announce = announce ? parseAddr(announce)?.key ?? null : host === '127.0.0.1' ? `127.0.0.1:${port}` : null;
-    this.seeds = new Set(bootstrap.map(parseAddr).filter(Boolean).map((a) => a.key).filter((k) => k !== this.announce));
-    this.known = new Set(this.seeds);
+    const start = bootstrap.map(parseAddr).filter(Boolean);
+    // A network on one computer or inside one private network: its addresses are not public, and that is fine there.
+    // A node that starts from a public address is on the internet, wherever it listens: private addresses that strangers
+    // tell it are not dialed, and its own 127.0.0.1 is told to nobody.
+    const own = parseAddr(announce)?.host ?? null;
+    this.lan = (local(host) || (own !== null && net.isIP(own) !== 0 && !isPublicIp(own))) && !start.some((a) => publicHost(a.host));
+    this.announce = announce ? parseAddr(announce)?.key ?? null : this.lan && host === '127.0.0.1' && port > 0 ? `127.0.0.1:${port}` : null;
+    // The address book: address → { seed, ok: when it last worked (0 — never), fails, next: when to try again }.
+    this.book = new Map();
+    for (const a of start) if (a.key !== this.announce) this.book.set(a.key, { seed: true, ok: 0, fails: 0, next: 0 });
+    this.bookFile = identityFile ? identityFile.replace(/\.p2p\.json$/, '') + '.peers.json' : null;
+    this.#loadBook();
+    this.at = new Map();      // address we dialed → id of the node that answered there
+    this.self = new Set();    // addresses that turned out to be this node
     this.peers = new Map();   // id → peer
+    this.links = new Set();   // all open connections, also those still in the handshake
     this.dialing = new Set();
-    this.byIp = new Map();
-    this.sockets = 0;
+    this.byIp = new Map();    // ipGroup → open connections
     this.online = true;
+    this.trusted = () => false; // (validator key) → is it in the current set; the node fills it in
   }
+
+  // Known addresses (for /status and tests).
+  get known() { return [...this.book.keys()]; }
+
+  // Bulk data for a peer goes out only while there is room; the event 'room' says when there is room again.
+  room(peer) { return !peer.dropped && peer.sock.writableLength < ROOM; }
 
   start() {
     this.server = net.createServer((sock) => this.#attach(sock, null));
@@ -116,10 +181,13 @@ export class P2P extends EventEmitter {
     else this.#maintain();
   }
 
+  // → how many bytes went out (0: not sent).
   send(peer, msg) {
-    if (peer.dropped || !peer.sock.writable) return;
-    if (!peer.tx) return peer.sock.write(encode(msg));
+    if (peer.dropped || !peer.sock.writable) return 0;
+    if (peer.sock.writableLength > MAX_QUEUE) { this.#drop(peer, 'does not read what is sent to it'); return 0; }
+    if (!peer.tx) { const b = encode(msg); peer.sock.write(b); return b.length; }
     const body = Buffer.from(JSON.stringify(msg), 'utf8');
+    if (body.length + 16 > MAX_FRAME) { this.emit('log', `not sent to ${peer.name}: a ${plain(msg.t)} message of ${body.length} bytes is too large`); return 0; }
     const iv = Buffer.alloc(12);
     iv.writeBigUInt64BE(peer.tx.n++, 4);
     const c = createCipheriv('aes-256-gcm', peer.tx.key, iv);
@@ -127,6 +195,7 @@ export class P2P extends EventEmitter {
     const head = Buffer.alloc(4);
     head.writeUInt32BE(ct.length);
     peer.sock.write(Buffer.concat([head, ct]));
+    return ct.length + 4;
   }
 
   broadcast(msg, except = null) {
@@ -141,57 +210,170 @@ export class P2P extends EventEmitter {
   // Connected peers that announced a capability.
   peersWith(cap) { return [...this.peers.values()].filter((p) => p.authed && !p.dropped && p.caps?.includes(cap)); }
 
-  strike(peer, why) {
-    if (++peer.strikes >= 10) this.#drop(peer, `too many bad messages (${why})`);
+  strike(peer, why) { // ten bad messages → disconnect
+    if (++peer.strikes >= 10) this.#drop(peer, `too many bad messages (${plain(why)})`);
+  }
+
+  // ───────────── the address book ─────────────
+
+  #loadBook() {
+    if (!this.bookFile || !existsSync(this.bookFile)) return;
+    try {
+      const { ok } = JSON.parse(readFileSync(this.bookFile, 'utf8'));
+      for (const [k, t] of Object.entries(ok ?? {}).slice(0, MAX_KNOWN / 2)) {
+        const a = parseAddr(k);
+        if (a && Number.isSafeInteger(t) && a.key !== this.announce && !this.book.has(a.key) && (this.lan || publicHost(a.host))) this.book.set(a.key, { seed: false, ok: t, fails: 0, next: 0 });
+      }
+    } catch { /* it fills up again by itself */ }
+  }
+
+  #saveBook() {
+    if (!this.bookFile) return;
+    const ok = [...this.book].filter(([, e]) => e.ok).sort((x, y) => y[1].ok - x[1].ok).slice(0, MAX_KNOWN / 2).map(([k, e]) => [k, e.ok]);
+    try { writeFileSync(this.bookFile + '.tmp', JSON.stringify({ v: 1, ok: Object.fromEntries(ok) })); renameSync(this.bookFile + '.tmp', this.bookFile); } catch { /* only a help for the next start */ }
+  }
+
+  // An address a peer told us about (its own or somebody's). src: who told it.
+  #learn(addr, src) {
+    const a = parseAddr(addr);
+    if (!a || a.key === this.announce || this.self.has(a.key) || this.book.has(a.key)) return;
+    if (!this.lan && !publicHost(a.host)) return;
+    if (!this.lan && this.known.filter((k) => parseAddr(k).host === a.host).length >= MAX_PER_HOST) return;
+    if (this.book.size >= MAX_KNOWN) { // full: an address that never worked gives way, from whoever told the most; one that worked never does
+      const weak = new Map();
+      for (const [k, e] of this.book) if (!e.seed && !e.ok) weak.set(e.src, [...(weak.get(e.src) ?? []), k]);
+      const most = [...weak.values()].sort((x, y) => y.length - x.length)[0];
+      if (!most) return;
+      this.book.delete(most[Math.floor(Math.random() * most.length)]);
+    }
+    this.book.set(a.key, { seed: false, ok: 0, fails: 0, next: 0, src });
+  }
+
+  #worked(key, id) {
+    this.at.set(key, id);
+    const e = this.book.get(key);
+    if (!e) return;
+    const first = !e.ok || Date.now() - e.ok > 3600_000;
+    e.ok = Date.now(); e.fails = 0; e.next = 0;
+    if (first) this.#saveBook();
+  }
+
+  #failed(key) {
+    const e = this.book.get(key);
+    if (!e) return;
+    e.fails++;
+    // A bootstrap node is tried every 2 s for a minute (it may be restarting), then every 30 s, and never forgotten.
+    e.next = Date.now() + (e.seed ? (e.fails < 30 ? 0 : 30_000) : Math.min(10_000 * 2 ** e.fails, 3600_000));
+    if (!e.seed && e.fails >= TRIES && Date.now() - e.ok > 7 * 86_400_000) this.book.delete(key);
+  }
+
+  // Is the node at this address already a peer (whoever opened the connection).
+  #linked(key) {
+    const id = this.at.get(key);
+    return id !== undefined && this.peers.has(id);
+  }
+
+  // What we tell others: addresses that worked for us and those our peers announce for themselves.
+  #tell() {
+    const good = [...this.book].filter(([, e]) => e.ok).map(([k]) => k);
+    const own = [...this.peers.values()].map((p) => parseAddr(p.hello?.addr)?.key).filter(Boolean);
+    return [...new Set([...(this.announce ? [this.announce] : []), ...good, ...own])].filter((k) => this.lan || publicHost(parseAddr(k).host)).slice(0, 64);
   }
 
   // Every 2 s: bootstrap nodes — always; others — while outgoing is below WANT_OUT. Ping the existing ones.
   #maintain() {
     if (!this.online) return;
-    const connected = new Set([...this.peers.values()].map((p) => p.addr).filter(Boolean));
-    const out = [...this.peers.values()].filter((p) => p.outbound).length;
-    for (const a of this.seeds) if (!connected.has(a) && !this.dialing.has(a)) this.#dial(a);
-    let budget = WANT_OUT - out - this.dialing.size;
-    for (const a of this.known) {
-      if (budget <= 0) break;
-      if (this.seeds.has(a) || connected.has(a) || this.dialing.has(a) || a === this.announce) continue;
-      this.#dial(a); budget--;
-    }
     const now = Date.now();
+    const due = [...this.book].filter(([k, e]) => e.next <= now && !this.dialing.has(k) && !this.#linked(k));
+    for (const [k, e] of due) if (e.seed) this.#dial(k);
+    let budget = WANT_OUT - [...this.peers.values()].filter((p) => p.outbound).length - this.dialing.size;
+    // Those that worked go first, the others in turn by who told them: a peer with 200 false addresses cannot stand in
+    // front of a peer with one real address.
+    const told = new Map();
+    const rest = due.filter(([, e]) => !e.seed).sort(() => Math.random() - 0.5).map(([k, e]) => {
+      if (e.ok) return { k, n: Math.random() };
+      told.set(e.src, (told.get(e.src) ?? 0) + 1);
+      return { k, n: told.get(e.src) + Math.random() };
+    }).sort((x, y) => x.n - y.n);
+    for (const { k } of rest) { if (budget-- <= 0) break; this.#dial(k); }
     for (const p of [...this.peers.values()]) {
       if (now - p.alive > 15_000) this.#drop(p, 'silent for over 15 s');
       else this.send(p, { t: 'PING' });
     }
+    // All queues together: the longest goes first.
+    const queues = [...this.links].map((p) => ({ p, n: p.sock.writableLength })).sort((x, y) => y.n - x.n);
+    let all = queues.reduce((t, q) => t + q.n, 0);
+    for (const q of queues) { if (all <= MAX_QUEUE_ALL) break; all -= q.n; this.#drop(q.p, 'too much unread data'); }
   }
 
   #dial(key) {
     const a = parseAddr(key);
-    if (!a) { this.known.delete(key); return; }
+    if (!a) { this.book.delete(key); return; }
     this.dialing.add(key);
-    const sock = net.connect(a.port, a.host);
+    const open = this.lan || this.book.get(key)?.seed; // the operator's own choice may be anywhere
+    const sock = net.connect({ port: a.port, host: a.host, ...(open ? {} : { lookup: publicLookup }) });
+    let up = false;
     sock.setTimeout(8000, () => sock.destroy());
     sock.on('error', () => {});
-    sock.once('close', () => this.dialing.delete(key));
-    sock.once('connect', () => { sock.setTimeout(0); this.dialing.delete(key); this.#attach(sock, key); });
+    sock.once('close', () => { this.dialing.delete(key); if (!up) this.#failed(key); });
+    sock.once('connect', () => { up = true; sock.setTimeout(0); this.dialing.delete(key); this.#attach(sock, key); });
+  }
+
+  // The incoming places are full. Free one: a connection stuck in its handshake, otherwise one of the peers that are
+  // neither validators of the current set nor among the longest connected — from the place with the most connections.
+  #makeRoom() {
+    const ins = [...this.links].filter((p) => !p.outbound).sort((a, b) => a.born - b.born);
+    const stuck = ins.find((p) => !p.authed && Date.now() - p.born > HANDSHAKE_GRACE);
+    if (stuck) { this.#drop(stuck); return true; }
+    const seats = new Map(); // validator key → places kept for it (2 at most: any number of nodes can show one key)
+    const open = ins.filter((p) => p.authed).filter((p) => {
+      if (!p.validator || !this.trusted(p.validator)) return true;
+      const n = (seats.get(p.validator) ?? 0) + 1;
+      seats.set(p.validator, n);
+      return n > 2;
+    }).slice(OLD_FRIENDS);
+    if (!open.length) return false;
+    const group = (p) => p.group ?? p.ip;
+    const size = new Map();
+    for (const p of open) size.set(group(p), (size.get(group(p)) ?? 0) + 1);
+    const most = Math.max(...size.values());
+    const from = open.filter((p) => size.get(group(p)) === most);
+    this.#drop(from[Math.floor(Math.random() * from.length)], 'its place went to a new connection');
+    return true;
   }
 
   #attach(sock, dialKey) {
     if (!this.online) return sock.destroy();
     const ip = sock.remoteAddress;
-    if (this.sockets >= MAX_SOCKETS) return sock.destroy();
-    if (!dialKey && !local(ip) && (this.byIp.get(ip) ?? 0) >= MAX_PER_IP) return sock.destroy();
-    this.sockets++;
-    this.byIp.set(ip, (this.byIp.get(ip) ?? 0) + 1);
-    sock.once('close', () => { this.sockets--; const n = (this.byIp.get(ip) ?? 1) - 1; if (n > 0) this.byIp.set(ip, n); else this.byIp.delete(ip); });
+    const group = ipGroup(ip);
+    if (!dialKey) {
+      if (group && (this.byIp.get(group) ?? 0) >= MAX_PER_IP) return sock.destroy();
+      if ([...this.links].filter((p) => !p.outbound).length >= MAX_IN && !this.#makeRoom()) return sock.destroy();
+    } else if (this.links.size >= MAX_SOCKETS) return sock.destroy();
+    if (group) {
+      this.byIp.set(group, (this.byIp.get(group) ?? 0) + 1);
+      sock.once('close', () => { const n = (this.byIp.get(group) ?? 1) - 1; if (n > 0) this.byIp.set(group, n); else this.byIp.delete(group); });
+    }
 
     const x = generateKeyPairSync('x25519');
     const k = generateKeyPairSync('ml-kem-1024');
     const peer = {
-      sock, ip, id: null, name: null, addr: dialKey, port: null, outbound: dialKey !== null, alive: Date.now(), strikes: 0, dropped: false,
+      sock, ip, group, id: null, name: null, addr: dialKey, dialed: dialKey, port: null, outbound: dialKey !== null, born: Date.now(), alive: Date.now(), strikes: 0, dropped: false,
       eph: { x, k }, hello: null, myHello: null, ssOut: null, ssIn: null, tx: null, rx: null, authed: false,
     };
-    const reader = new FrameReader((m) => this.#onPlain(peer, m), (e) => this.#drop(peer, e.message), (buf) => this.#onSealed(peer, buf), () => Boolean(peer.rx));
-    sock.on('data', (c) => reader.push(c));
+    this.links.add(peer);
+    const reader = new FrameReader((m) => this.#onPlain(peer, m), (e) => this.#drop(peer, e.message), (buf) => this.#onSealed(peer, buf), () => Boolean(peer.rx), MAX_PLAIN);
+    // Whatever goes wrong while a peer's message is handled costs that peer its connection, never the node. Two kinds of
+    // errors still stop the node on purpose: a disk that does not take our journals, and a seal that broke off halfway
+    // (xnode.finalize marks it) — going on with a half-written state would be worse than a restart.
+    sock.on('data', (c) => {
+      try { reader.push(c); } catch (e) {
+        if (!e || e.fatal || e.syscall) throw e;
+        this.emit('log', `error in a message from ${peer.name ?? ip}: ${plain(e.message)} ${plain(String(e.stack).split('\n')[1]?.trim() ?? '')}`);
+        this.#drop(peer, 'a message this node could not handle');
+      }
+    });
+    sock.on('drain', () => { if (peer.authed && !peer.dropped) this.emit('room', peer); });
     sock.on('close', () => this.#drop(peer));
     sock.on('error', () => {});
     peer.myHello = {
@@ -210,7 +392,7 @@ export class P2P extends EventEmitter {
     if (peer.dropped) return;
     peer.alive = Date.now();
     if (m.t === 'HELLO' && !peer.hello) {
-      if (m.proto !== PROTO) return this.#drop(peer, `another protocol: ${m.proto}`);
+      if (m.proto !== PROTO) return this.#drop(peer, `another protocol: ${plain(m.proto)}`);
       if (m.net !== this.netId) return this.#drop(peer, 'another network (different genesis)');
       if (typeof m.name !== 'string' || !NAME_RE.test(m.name) || typeof m.x !== 'string' || typeof m.k !== 'string' || typeof m.id !== 'string') return this.#drop(peer, 'bad HELLO');
       if (m.addr !== null && !parseAddr(m.addr)) return this.#drop(peer, 'bad address in HELLO');
@@ -225,7 +407,7 @@ export class P2P extends EventEmitter {
         peer.ssOut = sharedKey;
         this.send(peer, { t: 'KEM', ct: ciphertext.toString('base64') });
       } catch { return this.#drop(peer, 'bad key in HELLO'); }
-      if (peerIdOf(peer.idPub) === this.id) { if (peer.addr) { this.known.delete(peer.addr); this.seeds.delete(peer.addr); } return this.#drop(peer); }
+      if (peerIdOf(peer.idPub) === this.id) { if (peer.dialed) { this.book.delete(peer.dialed); this.self.add(peer.dialed); } return this.#drop(peer); }
       return this.#maybeKeys(peer);
     }
     if (m.t === 'KEM' && peer.hello && !peer.ssIn) {
@@ -260,10 +442,11 @@ export class P2P extends EventEmitter {
       const d = createDecipheriv('aes-256-gcm', peer.rx.key, iv);
       d.setAuthTag(buf.subarray(buf.length - 16));
       const pt = Buffer.concat([d.update(buf.subarray(0, buf.length - 16)), d.final()]);
-      m = JSON.parse(pt.toString('utf8'));
-    } catch { return this.#drop(peer, 'frame does not decrypt (tampering?)'); }
+      m = parseJson(pt);
+    } catch { return this.#drop(peer, 'frame does not decrypt or is not JSON'); }
     if (!m || typeof m.t !== 'string') return this.#drop(peer, 'message without a type');
     peer.alive = Date.now();
+    peer.frame = buf.length; // size of the message being handled
 
     if (!peer.authed) {
       if (m.t !== 'AUTH') return this.#drop(peer, 'no AUTH');
@@ -279,6 +462,7 @@ export class P2P extends EventEmitter {
       peer.api = isApiUrl(peer.hello.api) ? peer.hello.api.replace(/\/+$/, '') : null;
       if (peer.hello.addr) peer.addr = peer.addr ?? peer.hello.addr;
       peer.port = parseAddr(peer.addr)?.port ?? null;
+      if (peer.dialed) this.#worked(peer.dialed, peer.id);
       const existing = this.peers.get(peer.id);
       if (existing) {
         const preferred = this.id < peer.id ? this.id : peer.id;
@@ -287,8 +471,8 @@ export class P2P extends EventEmitter {
         else { peer.duplicate = true; return this.#drop(peer); }
       }
       this.peers.set(peer.id, peer);
-      if (peer.hello.addr && this.known.size < MAX_KNOWN) this.known.add(parseAddr(peer.hello.addr).key);
-      this.send(peer, { t: 'PEERS', addrs: [...this.known, ...(this.announce ? [this.announce] : [])].slice(0, 64) });
+      if (peer.hello.addr) this.#learn(peer.hello.addr, peer.id);
+      this.send(peer, { t: 'PEERS', addrs: this.#tell() });
       if (this.claim) this.send(peer, { t: 'VALID', ...this.claim });
       this.emit('peer:up', peer);
       return;
@@ -307,11 +491,8 @@ export class P2P extends EventEmitter {
         return;
       }
       case 'PEERS':
-        if (!Array.isArray(m.addrs)) return this.strike(peer, 'bad PEERS');
-        for (const a of m.addrs.slice(0, 64)) {
-          const p = parseAddr(a);
-          if (p && p.key !== this.announce && this.known.size < MAX_KNOWN) this.known.add(p.key);
-        }
+        if (!Array.isArray(m.addrs) || (peer.gossip = (peer.gossip ?? 0) + 1) > MAX_GOSSIP) return this.strike(peer, 'bad PEERS');
+        for (const a of m.addrs.slice(0, 64)) if (typeof a === 'string') this.#learn(a, peer.id);
         return;
       default:
         this.emit('msg', peer, m);
@@ -321,8 +502,10 @@ export class P2P extends EventEmitter {
   #drop(peer, why) {
     if (peer.dropped) return;
     peer.dropped = true;
+    this.links.delete(peer);
     clearTimeout(peer.timer);
     peer.sock.destroy();
+    if (peer.dialed && !peer.authed) this.#failed(peer.dialed);
     if (peer.id && this.peers.get(peer.id) === peer) {
       this.peers.delete(peer.id);
       if (!peer.replaced) this.emit('peer:down', peer, why);

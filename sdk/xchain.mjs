@@ -520,8 +520,13 @@ export class XChain {
     if (!g.recovery) fail('NOT_FOUND', 'There is no recovery request for this account');
     return this.#post(await C.buildRCancel(kp, { net: info.net, work: await this.#bits(), target: g.recovery.z }, { onProgress }));
   }
-  /** A guardian's second signature over a transfer (X) above the owner's daily limit: returns the X with co filled in. */
-  async cosignX(account, x) { return { ...x, co: await C.cosign(account._keypair(), 'x', x.z) }; }
+  /** A guardian's second signature over a transfer (X) above the owner's daily limit: returns the X with co filled in.
+   *  The X comes from somebody else: show who pays whom and how much, and only then sign. Its z must be the hash of that. */
+  async cosignX(account, x) {
+    const { co, z, u, i, ...body } = x ?? {};
+    if (C.hash(C.canon(body)) !== z || body.net !== (await this.info()).net) fail('BAD_X', 'This transfer does not match its z, or it is from another network');
+    return { ...x, co: await C.cosign(account._keypair(), 'x', x.z) };
+  }
   /** Profile of an address or @nick: { address, nick, profile, pending }. */
   async profile(who) {
     const r = await this.#req(`/profile/${encodeURIComponent(who)}`);

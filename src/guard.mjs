@@ -88,7 +88,9 @@ export function makeRecover({ net, account, to, time = Date.now() }, w) {
   return { ...body, sigs: [], z, i: doWork(z, w) };
 }
 
+// The request comes from somebody else: its z must be the hash of what it says.
 export function addRecoverSig(r, kp) {
+  if (!isRecover(r) || !Array.isArray(r.sigs) || hash(canon(recBody(r))) !== r.z) bad('request z does not match its data');
   if (r.sigs.some((s) => s.by === kp.pub)) return r;
   return { ...r, sigs: [...r.sigs, cosign(kp, 'recover', r.z)].sort((a, b) => (a.by < b.by ? -1 : 1)) };
 }

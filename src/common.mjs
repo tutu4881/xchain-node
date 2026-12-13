@@ -1,10 +1,11 @@
 // xchain · shared by the nodes and the CLI: paths, ports, wallets, network config.
 
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname, resolve } from 'node:path';
 import { Keypair, isAddress, isPub, addressOf } from './crypto.mjs';
 import { Keystore } from './keystore.mjs';
+import { writeSecret } from './secretfile.mjs';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const DATA = process.env.XCHAIN_DATA ? resolve(process.env.XCHAIN_DATA) : join(ROOT, 'data'); // XCHAIN_DATA — another folder (a copy of the network for checks)
@@ -28,7 +29,7 @@ const NAME_RE = /^[a-z0-9_-]{1,32}$/i;
 
 export function saveWallet(kp) {
   mkdirSync(WALLETS, { recursive: true });
-  writeFileSync(join(WALLETS, `${kp.name}.json`), JSON.stringify(kp.exportSecret(), null, 2));
+  writeSecret(join(WALLETS, `${kp.name}.json`), JSON.stringify(kp.exportSecret(), null, 2));
 }
 
 // Demo wallet; if there is none — the validator key (its address receives the commission from rewards).
@@ -43,7 +44,7 @@ export function loadWallet(name) {
 
 export function saveValidatorKey(kp) {
   mkdirSync(VALIDATORS, { recursive: true });
-  writeFileSync(join(VALIDATORS, `${kp.name}.json`), JSON.stringify(kp.exportSecret(), null, 2));
+  writeSecret(join(VALIDATORS, `${kp.name}.json`), JSON.stringify(kp.exportSecret(), null, 2));
 }
 
 // Public keys of the validators whose keys are in data/validators (name = node).

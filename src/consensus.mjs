@@ -20,6 +20,7 @@
 
 import { makeSeal, checkSeal, tooBig, makeVote, checkVote, checkCertificate, proposerFor, quorumWeight, totalWeight, weightOf, sealKey } from './seal.mjs';
 import { makeEvidence, makeProposalEvidence } from './evidence.mjs';
+import { Budget } from './budget.mjs';
 import { readFileSync, existsSync, renameSync, openSync, writeSync, fsyncSync, closeSync, copyFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -28,7 +29,14 @@ const SEAL_EVERY = 2500;
 const ROUND_MS = 5000;
 const DAMAGED_PAUSE = 120_000; // a damaged vote journal: no signing at that height for 2 min (24 rounds)
 const MAX_SEALGET = 100;
+// Messages of the next heights wait here unchecked (their validator set is not known yet): only the next two heights,
+// limited by size, in total and per peer. A vote is ~20 KB, a seal ~20–200 KB. Whatever does not fit comes again: votes are repeated every round.
 const MAX_LATER = 1000;
+const LATER_HEIGHTS = 2;
+const LATER_BYTES = 32 * 1048576;
+const LATER_PEER_BYTES = 4 * 1048576;
+const FUTURE_BYTES = 64 * 1048576; // certificates waiting for their turn (see #onFinal)
+const SYNC_TARGET_MS = 60_000;     // a peer's word that the chain is longer holds this long
 const LATE_KEEP = 64;           // seals for which late final votes are remembered (for the «signed» view): those whose votes are in memory
 // Audit 2026-12 (C-1): rounds further ahead than the next one. A validator may only be a little ahead of us, but one with
 // any stake could sign votes and proposals for millions of future rounds: every node kept them all and passed them on,
@@ -117,9 +125,8 @@ export class Consensus {
     this.ticks = 0;
     this.late = new Map();    // h → Set(voter): valid final votes that came after the seal (display only)
     this.lastSealGet = new WeakMap();
-    this.sealGetFrom = new WeakMap(); // peer → { from, at, n }: the last range answered
-    this.syncSent = new WeakMap();    // peer → { since, bytes }: history served this hour
-    this.syncDay = { since: Date.now(), bytes: 0, warned: false };
+    this.sealGetFrom = new Map();     // who → { from, at, n }: the last range answered
+    this.budget = new Budget(SYNC_PEER_BYTES, SYNC_DAY_BYTES);
     this.#resetHeight();
     node.on('x', () => this.#retry());
   }
@@ -213,6 +220,20 @@ export class Consensus {
     this.node.p2p.send(peer, { t: 'STATUS', h: this.node.seals.length });
   }
 
+  // Who a peer is for the limits: its place on the internet, or its identity behind a proxy (a new connection is not a
+  // new peer). Validators of the current set have their own purse.
+  whoIs(peer) { return peer.group ?? peer.id; }
+  isVip(peer) { const set = peer.validator ? this.#set() : null; return Boolean(set && weightOf(set, peer.validator)); }
+
+  // May this peer get more from us now; says once a day when the day's budget is over.
+  mayServe(peer, fresh = false) {
+    const vip = this.isVip(peer);
+    if (this.budget.left(this.whoIs(peer), vip, fresh) > 0) return true;
+    if (this.budget.dayIsOver(vip)) this.node.log(`history sync budget for today used (${Math.round(SYNC_DAY_BYTES / 1048576)} MB${vip ? ', validators' : ''}): peers catch up tomorrow or from other nodes (XCHAIN_SYNC_DAY_MB)`);
+    return false;
+  }
+  served(peer, bytes) { this.budget.spend(this.whoIs(peer), bytes, this.isVip(peer)); }
+
   handle(peer, m) {
     switch (m.t) {
       case 'PROPOSE': this.#onPropose(m.seal, peer); return true;
@@ -220,43 +241,41 @@ export class Consensus {
       case 'FINAL': this.#onFinal(m.seal, m.votes, peer); return true;
       case 'STATUS':
         if (Number.isSafeInteger(m.h) && m.h > this.node.seals.length) {
-          this.syncTarget = Math.max(this.syncTarget ?? 0, m.h);
+          this.#behind(m.h);
           this.node.p2p.send(peer, { t: 'SEALGET', from: this.node.seals.length + 1 });
         }
         return true;
       case 'SEALGET': {
         if (!Number.isSafeInteger(m.from) || m.from < 1) { this.node.p2p.strike(peer, 'bad SEALGET'); return true; }
+        if (m.from > this.node.seals.length) return true; // nothing to give (and nothing to count)
         if (Date.now() - (this.lastSealGet.get(peer) ?? 0) < SEALGET_EVERY) return true; // audit: otherwise each request — up to 100 seals in reply
+        if (this.node.p2p.room && !this.node.p2p.room(peer)) return true; // it has not read the last answer yet
         // A peer that keeps asking for the same seals is stuck (it cannot apply them): answering again only burns
         // bandwidth. A syncing peer moves `from` forward; the same `from` is answered again only after a pause.
         // Each repeat doubles the pause (30 s, 1 min, 2 min … up to 1 h), so a peer stuck for hours costs almost nothing.
-        const prev = this.sealGetFrom.get(peer);
+        const who = this.whoIs(peer);
+        const prev = this.sealGetFrom.get(who);
         const repeat = prev && prev.from === m.from;
         if (repeat && Date.now() - prev.at < Math.min(SEALGET_REPEAT_MS * 2 ** prev.n, 3600_000)) return true;
-        this.sealGetFrom.set(peer, { from: m.from, at: Date.now(), n: repeat ? Math.min(prev.n + 1, 20) : 0 });
+        this.sealGetFrom.delete(who);
+        this.sealGetFrom.set(who, { from: m.from, at: Date.now(), n: repeat ? Math.min(prev.n + 1, 20) : 0 });
+        if (this.sealGetFrom.size > 5000) this.sealGetFrom.delete(this.sealGetFrom.keys().next().value);
         this.lastSealGet.set(peer, Date.now());
         // Bandwidth budget for serving history (what a node pays for): per peer per hour and for everyone per day.
         // A full sync from genesis fits in one peer's hour; past the budget the peer simply waits for the next window.
-        const now = Date.now();
-        const pb = this.syncSent.get(peer);
-        const peerUsed = pb && now - pb.since < 3600_000 ? pb.bytes : 0;
-        if (now - this.syncDay.since >= 86_400_000) this.syncDay = { since: now, bytes: 0, warned: false };
-        if (peerUsed >= SYNC_PEER_BYTES || this.syncDay.bytes >= SYNC_DAY_BYTES) {
-          if (this.syncDay.bytes >= SYNC_DAY_BYTES && !this.syncDay.warned) { this.syncDay.warned = true; this.node.log(`history sync budget for today used (${Math.round(SYNC_DAY_BYTES / 1048576)} MB): peers catch up tomorrow or from other nodes`); }
-          return true;
-        }
-        let sent = 0;
+        if (!this.mayServe(peer)) return true;
         const end = Math.min(this.node.seals.length, m.from + MAX_SEALGET - 1);
+        // The objects of these seals first: the peer then asks for them in one go, not one by one.
+        const ids = [];
+        for (let h = m.from; h <= end; h++) for (const id of this.node.seals[h - 1]?.seal?.xs ?? []) ids.push(id);
+        for (let k = 0; k < ids.length; k += 2000) this.node.p2p.send(peer, { t: 'INV', ids: ids.slice(k, k + 2000) });
         for (let h = m.from; h <= end; h++) {
           const { seal, votes } = this.node.sealEntry(h - 1);
           if (!votes) break; // a non-archive node: the votes of this seal are gone — let it ask an archive peer
           const msg = { t: 'FINAL', seal, votes };
-          sent += JSON.stringify(msg).length;
-          this.node.p2p.send(peer, msg);
-          if (peerUsed + sent >= SYNC_PEER_BYTES) break;
+          this.served(peer, this.node.p2p.send(peer, msg) ?? JSON.stringify(msg).length);
+          if (!this.mayServe(peer) || (this.node.p2p.room && !this.node.p2p.room(peer))) break; // the peer asks on from here
         }
-        this.syncSent.set(peer, { since: pb && now - pb.since < 3600_000 ? pb.since : now, bytes: peerUsed + sent });
-        this.syncDay.bytes += sent;
         return true;
       }
       default:
@@ -360,8 +379,17 @@ export class Consensus {
   }
 
   #defer(kind, msg, from) {
-    if (this.later.length >= MAX_LATER) this.later.shift();
-    this.later.push({ kind, msg, from });
+    if (msg.h > this.height + LATER_HEIGHTS || this.later.length >= MAX_LATER) return;
+    const size = from?.frame ?? 0;
+    let all = size, mine = size;
+    for (const l of this.later) { all += l.size; if (from && l.who === this.whoIs(from)) mine += l.size; }
+    if (all > LATER_BYTES || mine > LATER_PEER_BYTES) return;
+    this.later.push({ kind, msg, from, size, who: from ? this.whoIs(from) : null });
+  }
+
+  // Somebody says the chain goes up to h. Believed for a minute: honest peers repeat it every few seconds.
+  #behind(h) {
+    if (h >= (this.syncTarget ?? 0)) { this.syncTarget = h; this.syncTargetAt = Date.now(); }
   }
 
   // ───────────── proposals ─────────────
@@ -550,7 +578,7 @@ export class Consensus {
     if (!seal || !Number.isSafeInteger(seal.h)) { if (from) this.node.p2p.strike(from, 'bad seal'); return; }
     const have = this.node.seals.length;
     if (seal.h <= have) return;
-    this.syncTarget = Math.max(this.syncTarget ?? 0, seal.h);
+    this.#behind(seal.h);
     const ctx = this.#ctx(seal.h);
     if (ctx) {
       try { checkSeal(seal, ctx); checkCertificate(seal, votes, ctx); } catch (e) { if (from) this.node.p2p.strike(from, e.message); return; }
@@ -560,7 +588,10 @@ export class Consensus {
       if (from) this.node.p2p.send(from, { t: 'SEALGET', from: have + 1 });
       return;
     }
-    if (!this.future.has(seal.h)) this.future.set(seal.h, { seal, votes, verified: Boolean(ctx) });
+    // Without a context (a height after the next one) the seal is not checked yet: limited by size.
+    const size = ctx ? 0 : from?.frame ?? 0;
+    if (size && size + [...this.future.values()].reduce((t, f) => t + (f.size ?? 0), 0) > FUTURE_BYTES) return;
+    if (!this.future.has(seal.h)) this.future.set(seal.h, { seal, votes, verified: Boolean(ctx), size, from });
     if (seal.h > have + 1 && from) this.node.p2p.send(from, { t: 'SEALGET', from: have + 1 });
     this.#drain();
   }
@@ -579,9 +610,12 @@ export class Consensus {
           checkCertificate(f.seal, f.votes, ctx);
           f.verified = true;
         } catch (e) {
+          // whoever sent it answers for it, and the real one is asked for at once
           node.log(`certificate of seal #${h} is not valid: ${e.message}`);
           this.future.delete(h);
-          return;
+          if (f.from) { for (const [k, q] of this.future) if (q.from === f.from && !q.verified) this.future.delete(k); node.p2p.strike(f.from, 'bad certificate'); }
+          this.lastPull = 0;
+          return this.#pull();
         }
       }
       if (f.seal.prev !== node.lastSealId()) {
@@ -609,6 +643,7 @@ export class Consensus {
   #pull() {
     const node = this.node;
     if (!this.syncTarget || node.seals.length >= this.syncTarget) return;
+    if (Date.now() - this.syncTargetAt > SYNC_TARGET_MS) { this.syncTarget = 0; return; } // nobody repeats it: it was not true
     if (Date.now() - (this.lastPull ?? 0) < 250) return;
     const peers = [...node.p2p.peers.values()];
     if (!peers.length) return;
@@ -617,7 +652,7 @@ export class Consensus {
     node.p2p.send(peers[this.pullTurn], { t: 'SEALGET', from: node.seals.length + 1 });
   }
 
-  pullTick() { this.#pull(); }
+  pullTick() { this.#drain(); } // what waits first (an object may have been refused while the node was busy), then ask on
 
   #replayLater() {
     const h = this.height;

@@ -9,7 +9,7 @@
 // Keys live only on this computer (~/.xchain, encrypted with your password). Nodes: a built-in list, then any you
 // add (xchain node add https://…); if one does not answer, the next one is used. Zero dependencies: Node.js 18+.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -278,8 +278,11 @@ function saveCfg(c) { mkdirSync(HOME, { recursive: true }); writeFileSync(CFG_FI
 const walletFile = (name) => join(HOME, 'wallets', `${name}.json`);
 function saveWallet(name, blob) {
   mkdirSync(join(HOME, 'wallets'), { recursive: true });
-  writeFileSync(walletFile(name), JSON.stringify(blob));
-  try { chmodSync(walletFile(name), 0o600); } catch { /* windows */ }
+  // readable by its owner only, and written whole: a power cut leaves the old file or the new one, never half a wallet
+  const tmp = `${walletFile(name)}.${process.pid}.new`;
+  rmSync(tmp, { force: true });
+  writeFileSync(tmp, JSON.stringify(blob), { mode: 0o600, flag: 'wx', flush: true });
+  renameSync(tmp, walletFile(name));
 }
 
 let cfg = loadCfg();
