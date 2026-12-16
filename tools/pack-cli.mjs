@@ -67,8 +67,9 @@ for (const m of SDK) cpSync(join(ROOT, 'sdk', `${m}.mjs`), join(PKG, 'sdk', `${m
 for (const m of APP) cpSync(join(ROOT, 'app', `${m}.mjs`), join(PKG, 'app', `${m}.mjs`));
 writeFileSync(join(PKG, 'package.json'), JSON.stringify({
   name: 'xchain-wallet', version: VERSION, description: 'xchain console wallet: every chain feature (send, stake, vote, escrow deals, P2P offers, tokens, launchpad, guardians, invoices, explorer). Post-quantum keys, any xchain node, no website needed.',
-  type: 'module', bin: { xchain: 'app/xchain.mjs' }, files: ['app', 'sdk', 'README.md'], engines: { node: '>=18' }, license: 'MIT', keywords: ['xchain', 'wallet', 'cli', 'post-quantum'],
+  type: 'module', bin: { xchain: 'app/xchain.mjs' }, files: ['app', 'sdk', 'README.md', 'LICENSE', 'NOTICE'], engines: { node: '>=18' }, license: 'Apache-2.0', keywords: ['xchain', 'wallet', 'cli', 'post-quantum'],
 }, null, 2) + '\n');
+for (const f of ['LICENSE', 'NOTICE']) cpSync(join(ROOT, 'tools/public', f), join(PKG, f));
 writeFileSync(join(PKG, 'README.md'), `# xchain wallet (console)
 
 \`\`\`

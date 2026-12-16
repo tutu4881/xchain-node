@@ -118,3 +118,7 @@ The same run on every commit: [.github/workflows/test.yml](.github/workflows/tes
 
 No independent audit has been published yet. The browser implementations of ML-DSA and ML-KEM are not constant-time
 (nodes use OpenSSL's). Found a vulnerability? Please report it privately (Security tab → Report a vulnerability), not in a public issue.
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 xchain contributors.

@@ -1,6 +1,6 @@
 # xchain: technical paper
 
-Version 1.0 · December 2026 · https://xchaincorex.com/whitepaper
+Version 1 · January 2027 · https://xchaincorex.com/whitepaper
 
 ## Abstract
 
@@ -41,7 +41,8 @@ public key). The secret can be kept as:
 - **an encrypted key file** opened with a password;
 - **three parts**, any two of which restore the secret.
 
-Keys never leave the device. The browser wallet can lock the key with a password or a hardware security key.
+Keys never leave the device. The browser wallet can lock the key with a password or a hardware security key; the
+desktop wallet (section 9) keeps it encrypted with a password.
 
 **Nicks.** An address can take a short name (`@name`), bought once for 1 XPC and sellable through signed offers in
 which the seller is paid if and only if the buyer receives the nick. Payments can be addressed to a nick.
@@ -114,9 +115,15 @@ split:     the validator's commission (0-20 %, default 10 %) to the validator;
 
 | Situation | Consequence |
 |---|---|
-| Missing more than 10 % of one's turns in an epoch | no rewards, and out of the next epoch; stake is not taken |
+| Missing more than 10 % of one's turns in an epoch | no rewards, and out of the next epoch; stake is not taken (see below) |
 | Signing two different votes or seals at the same height and round | 20 % of all stake on the validator (own and delegated) is burned; excluded for 90 days |
 | Unstaking | units mature for 14 days before they can move; penalties for earlier faults still reach them |
+
+**Fair missed turns (protocol 5).** Up to protocol 4, every round that did not end in a seal counts as a miss for the
+validator whose turn it was, even when the whole network was waiting for one large validator to come back, so an
+honest validator could lose an epoch for someone else's outage. From protocol 5, a seal that needed three or more
+failed rounds counts as a turn or a miss for nobody, and otherwise one seal gives a validator at most one turn and at most one
+miss.
 
 ## 6. Spam, limits and fees
 
@@ -182,6 +189,13 @@ every node serves it (`/x`, `/x.sh`, `/wallet/xchain.mjs`). The one-command inst
 project site, GitHub, any node) and install only a copy signed by the release key, so no mirror can hand out a
 changed wallet and no single site has to stay up.
 
+**The desktop wallet.** xchain Wallet is an application for Windows, macOS and Linux with the same light client as
+the console wallet. It sends and receives XPC, stakes with validators, trades tokens, signs in to sites, and swaps XPC with
+Bitcoin and Ether (section 10). It can also run its own node: an observer that downloads and checks every seal and
+then answers the wallet's own questions, so the wallet relies on no outside node. The node is off unless the user
+switches it on; on first use the wallet downloads the official Node.js runtime and accepts it only if its SHA-256
+matches the value pinned in the wallet's code.
+
 ## 10. What runs on xchain
 
 - **Payments** with memos and payment links (`xchain:pay?to=…&amount=…&memo=…`), found by memo through the node API.
@@ -191,16 +205,25 @@ changed wallet and no single site has to stay up.
   minting, which can be frozen for good.
 - **Atomic swaps:** on-chain offers between XPC and tokens; from protocol 4, hash-locked payments for swaps with
   other chains, multisig vaults, subscriptions (pull payments) and scheduled payments.
+- **Swaps with Bitcoin and Ether:** two people agree through a swap link; each side locks its coins behind the
+  same hash, XPC on xchain and BTC in a Bitcoin hash-time-locked script or ETH in a small open contract. Revealing
+  the secret to take one side lets the other side take theirs; if either stops halfway, each lock returns to its
+  owner after its deadline. No exchange or other middleman holds the money. The desktop wallet carries out the
+  whole exchange; the Ethereum contract runs on a test network today and moves to Ethereum mainnet before swaps there
+  are switched on.
 - **Launchpads:** tokens sold on bonding curves; **shared payments:** several people paying toward one total.
 - **Fair random:** commit the hash of a secret, reveal it after the next final seal; the result depends on the seal
   and can be recomputed by anyone.
 - **Messages:** end-to-end encrypted, addressed by nick, carried by relays that anyone with a nick can run.
 - **Sign in with xchain:** a site asks for a one-time signed proof instead of an email and a password; the wallet
-  signs, the site learns the address (and the nick, balance or stake if it asks). Specification: `LOGIN.md`.
+  signs, the site learns the address (and the nick, balance or stake if it asks). A site can show the request as a
+  code to paste or as an `xchain:` link that opens the desktop wallet. Specification: `LOGIN.md`.
 
 From protocol version 3 on there are no ranks or permissions in the protocol: anyone with a nick can do all of the
-above, and refundable deposits hold back spam. The network runs version 1 today and moves to version 4, which
-includes this, if the current vote is accepted (section 14).
+above, and refundable deposits hold back spam. The network runs version 1 today; the vote on version 4, which
+includes this, has enough votes to pass so far and closes on 18 December 2026 (section 14). Protocol 5 adds fair missed
+turns (section 5); swap offers that run out return what they locked by themselves, and every deal, hash lock and
+scheduled payment holds at least 1 XPC.
 
 ## 11. Supply and distribution
 
@@ -214,7 +237,7 @@ Issuance by year: 4,000,000 in year 1, 3,200,000 in year 2, 2,560,000 in year 3,
 each year after, approaching the 20,000,000 pool.
 
 At genesis the 80,000,000 XPC were allocated to one address, the project's genesis address
-(`x8914b5737743407680ebbea77064028efd67a2ecea1d31c7`, nick `@x`). In December 2026 it still holds about 99.8 % of
+(`x8914b5737743407680ebbea77064028efd67a2ecea1d31c7`, nick `@x`). In mid-December 2026 it still holds about 99.8 % of
 all XPC in existence, part of it staked. The public supply figures treat it as a reserve: circulating supply is the
 total minus the reserve addresses listed at https://xchaincorex.com/financial/assets, and machine-readable figures
 are at `/api/supply`, `/api/supply/total`, `/api/supply/circulating` and `/api/supply/max`. Every figure is computed
@@ -242,8 +265,9 @@ risk for a young network (section 15); spreading stake across independent valida
 - Nodes reject seals timed more than 10 seconds in the future.
 - Wallets pin the network id, compare answers when they know more than one node, and verify certificates themselves.
 - Releases and the wallet are accepted only with the release key's signature, wherever they were downloaded from.
-- Internal unit, fuzz and live-network tests run on every change. A full audit of the code is under way
-  before the public launch.
+- Internal unit, fuzz and live-network tests run on every change. In December 2026 the code went through two full
+  reviews by its own developers, and the problems they found were fixed in signed releases. There has been no
+  outside audit yet.
 
 ## 14. Status and roadmap
 
@@ -252,7 +276,8 @@ risk for a young network (section 15); spreading stake across independent valida
 | 25 November 2026 | Genesis of the main network |
 | December 2026 | Console wallet with a light client, Sign in with xchain, signed releases with peer-to-peer distribution |
 | 18 December 2026 | The vote on protocol version 4 closes; if accepted, version 4 takes effect on 20 December: open protocol without ranks, hash locks, multisig vaults, subscriptions, scheduled payments |
-| 1 January 2027 | Public mainnet launch |
+| Late December 2026 | Vote on protocol version 5 (fair missed turns, offers that expire by themselves); if accepted, it takes effect about 27 December |
+| 1 January 2027 | Public mainnet launch. The first final seal with a time on or after 00:00 UTC is recorded as the mainnet start: every node reports it (`mainnet` in `/status`) and the explorers mark it. Source code under the Apache-2.0 license; the desktop wallet for Windows, macOS and Linux |
 | 2027 | More independent validators, published audit report, exchange listings, wallets for more platforms, smart services on the open protocol |
 
 Live state at any time: https://xchaincorex.com/status
@@ -261,7 +286,9 @@ Live state at any time: https://xchaincorex.com/status
 
 - **Stake concentration.** Today one validator holds more than one third of the stake; until stake is spread wider,
   that validator alone could stop the network from producing seals (it could not forge or reverse them).
-- **Young code.** The protocol and its implementation are new and not externally audited.
+- **Young code.** The protocol and its implementation are new and have not been audited by an outside party.
+- **Swaps depend on other chains.** A swap with Bitcoin or Ether relies on those networks confirming the locks in
+  time, and a person who stays offline past their deadline can lose their side of the swap.
 - **Small validator set.** Fewer validators mean less resilience against outages and collusion.
 - **Supply concentration.** Most XPC sits at the genesis address; how it is distributed over time affects the market.
 - **No guarantee of value.** XPC is the network's internal currency; nothing in this paper is an offer or a promise of

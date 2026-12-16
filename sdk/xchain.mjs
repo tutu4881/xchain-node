@@ -58,10 +58,17 @@ export class Account {
     return { account: await Account.#from(r.bytes), fixed: r.fixed };
   }
 
-  /** From any TWO of the three backup parts (each part is 24 words). */
+  /** From any TWO of the three backup parts (each part is 24 words); all three also work. */
   static async fromParts(texts) {
     let e;
-    try { e = C.combineParts(texts); } catch (err) { fail('INVALID_PARTS', 'Need two different valid parts', { detail: err.message }); }
+    try { e = C.combineParts(texts); } catch (err) {
+      if (err.candidates) {
+        // parts made by an older version can, rarely, be read two ways: show the addresses, the third part decides
+        const addresses = await Promise.all(err.candidates.map(async (c) => (await Account.#from(c)).address));
+        fail('AMBIGUOUS_PARTS', 'These two parts fit more than one account. Add the third part, or restore from the 24 words.', { addresses });
+      }
+      fail('INVALID_PARTS', texts.length > 2 ? 'These parts are not from the same account' : 'Need two different valid parts', { detail: err.message });
+    }
     return Account.#from(e);
   }
 

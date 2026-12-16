@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { XNode } from './src/xnode.mjs';
 import { renderSVG } from './src/viz.mjs';
 import { sealKey } from './src/seal.mjs';
+import { mainnetMarker, MAINNET_AT } from './src/mainnet.mjs';
 import { fmt, count } from './src/ranges.mjs';
 import { senderOf, outputsOf } from './src/x.mjs';
 import { PROTOCOL_VERSION, TICKER, UNIT } from './src/params.mjs';
@@ -95,6 +96,7 @@ function status() {
     final: node.final.size - 1,
     pending: node.pendingIds().length,
     consensus: node.consensus.info(),
+    mainnet: mainnet(),
     stake: node.stakeInfo(),
     seals: node.seals.slice(-6).map((_, j) => node.sealEntry(node.seals.length - Math.min(6, node.seals.length) + j)).reverse().map(({ seal, votes }) => ({
       h: seal.h, xs: seal.xs.length, votes: votes?.length ?? 0, round: seal.r,
@@ -134,6 +136,10 @@ const TESTNET = Boolean(loadConfig().rules?.testnet);
 // Public mode: this node listens on 0.0.0.0:$PORT and accepts any host name,
 // but browser requests — only from XCHAIN_ORIGINS. Other nodes in the container stay on 127.0.0.1.
 const PUBLIC = process.env.XCHAIN_PUBLIC === String(k);
+// The mainnet start (src/mainnet.mjs): only on the main network. A test network may set its own moment to try it out.
+const MAINNET_TEST_AT = (DEV || TESTNET) && Number(process.env.XCHAIN_MAINNET_AT) > 0 ? Number(process.env.XCHAIN_MAINNET_AT) : null;
+const findMainnet = !DEV && !TESTNET ? mainnetMarker(MAINNET_AT) : MAINNET_TEST_AT ? mainnetMarker(MAINNET_TEST_AT) : null;
+const mainnet = () => (findMainnet ? findMainnet(node.seals) : null);
 const LISTEN_PORT = PUBLIC && process.env.PORT ? Number(process.env.PORT) : Number(process.env.XCHAIN_HTTP_PORT) || 9100 + k;
 
 // Who is calling. Audit 2026-12: the FIRST X-Forwarded-For entry is whatever the client wrote there (proxies add theirs
@@ -266,7 +272,8 @@ async function handle(req, res) {
       const want = Number.isSafeInteger(last) && last > 0 ? last : PUBLIC ? 200 : node.seals.length;
       const n0 = Math.max(0, node.seals.length - Math.min(want, PUBLIC ? 200 : want));
       const list = node.seals.slice(n0).map((_, j) => node.sealEntry(n0 + j));
-      return send(200, list.map(({ seal, votes }) => ({
+      const startH = mainnet()?.seal?.h ?? null;
+      return send(200, list.map(({ seal, votes }) => ({ ...(seal.h === startH ? { mainnetStart: true } : {}),
         epochEnd: seal.next !== null, mint: seal.mint.outs.reduce((s, o) => s + o.ranges.reduce((q, [a, b]) => q + b - a + 1, 0), 0),
         h: seal.h, r: seal.r, proposer: node.consensus.vname(seal.proposer), time: seal.time,
         voters: [...votes.map((v) => v.voter), ...node.consensus.lateVoters(seal.h)].map((p) => node.consensus.vname(p)), late: node.consensus.lateVoters(seal.h).map((p) => node.consensus.vname(p)),
@@ -283,7 +290,7 @@ async function handle(req, res) {
         net: node.lattice.net, protocol: PROTOCOL_VERSION, build: currentBuild(ROOT) || null, commit: (process.env.XCHAIN_COMMIT || '').slice(0, 12) || null, ticker: TICKER, unit: UNIT, dev: DEV, testnet: TESTNET, faucet: Boolean(FAUCET),
         work: node.workInfo().bits, feeAddress: node.rules.feeAddress ?? cfg.genesis.to, nickFee: node.rules.nickFee,
         nickWork: cfg.nickWork ?? { short: 8, mid: 4, long: 0 }, reserved: hashReserved(cfg.reservedNicks ?? []),
-        height: node.seals.length, imperator: node.imperator, reservedOwner: cfg.reservedOwner ?? cfg.genesis.to,
+        height: node.seals.length, mainnet: mainnet(), imperator: node.imperator, reservedOwner: cfg.reservedOwner ?? cfg.genesis.to,
       });
     }
     // Public APIs of this node and the peers it is connected to: wallets keep them as spare nodes.
@@ -297,7 +304,7 @@ async function handle(req, res) {
       const last = node.seals.length ? node.sealEntry(node.seals.length - 1)?.seal : null;
       return send(200, {
         net: node.lattice.net, ticker: TICKER, unit: UNIT, main: !DEV && !TESTNET, testnet: TESTNET,
-        height: node.seals.length, lastSeal: last ? { h: last.h, time: last.time, proposer: node.consensus.vname(last.proposer), xs: last.xs.length } : null,
+        height: node.seals.length, mainnet: mainnet(), lastSeal: last ? { h: last.h, time: last.time, proposer: node.consensus.vname(last.proposer), xs: last.xs.length } : null,
         heartbeatMs: node.rules.heartbeatMs, epoch: s.epoch, validators: s.set.length,
         holders: node.holders(), nicks: s.supply.nicks, services: [...node.finalRanks.services.values()].filter((x) => x.status === 'active').length, circulating: s.supply.circulating, minted: s.supply.minted, burned: s.supply.burned, inEscrow: s.supply.inEscrow,
       });
@@ -445,7 +452,7 @@ async function handle(req, res) {
       const e = h >= 1 ? node.sealEntry(h - 1) : null;
       if (!e) return send(404, { error: 'no such seal yet' });
       const s = e.seal;
-      return send(200, { h: s.h, key: sealKey(s), prev: s.prev, time: s.time, round: s.r, proposer: node.validatorName(s.proposer), xs: s.xs, next: Boolean(s.next) });
+      return send(200, { h: s.h, key: sealKey(s), prev: s.prev, time: s.time, round: s.r, proposer: node.validatorName(s.proposer), xs: s.xs, next: Boolean(s.next), ...(mainnet()?.seal?.h === s.h ? { mainnetStart: true } : {}) });
     }
 
     // Service tokens: all, one (with the largest holders), tokens of an address. Fair randomness: record and result.

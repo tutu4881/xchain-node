@@ -503,23 +503,48 @@ const gmul = (a, b) => (a && b ? GEXP[GLOG[a] + GLOG[b]] : 0);
 const gdiv = (a, b) => (a ? GEXP[(GLOG[a] + 255 - GLOG[b]) % 255] : 0);
 const shareDomain = (n) => `xchain/share/v1|${n}|`;
 
-export function splitSecret(entropy) {
-  const a = randomBytes(32);
-  return [1, 2, 3].map((x) => ({ n: x, words: toWords(entropy.map((s, i) => s ^ gmul(a[i], x)), shareDomain(x)) }));
+// Which part numbers a part's words pass the checksum for. The checksum is one byte, so words made for one
+// number also pass for another one time in 256: parts made before this check could be read two ways.
+function partFits(text) {
+  const r = [];
+  for (const n of [1, 2, 3]) { try { r.push({ n, ...fromWords(text, shareDomain(n)) }); } catch { /* not this number */ } }
+  return r;
 }
 
-// parts: two texts of 24 words (the part number is detected by itself)
-export function combineParts(texts) {
-  const got = new Map();
-  for (const t of texts) {
-    let found = null;
-    for (const n of [1, 2, 3]) { try { found = { n, ...fromWords(t, shareDomain(n)) }; break; } catch { /* another number */ } }
-    if (!found) throw new Error('this is not a part of an xchain code (or the words have a mistake)');
-    got.set(found.n, found.bytes);
+export function splitSecret(entropy) {
+  // made so that every part fits ONLY its own number: restoring never has to guess
+  for (;;) {
+    const a = randomBytes(32);
+    const parts = [1, 2, 3].map((x) => ({ n: x, words: toWords(entropy.map((s, i) => s ^ gmul(a[i], x)), shareDomain(x)) }));
+    if (parts.every((p) => { const f = partFits(p.words.join(' ')); return f.length === 1 && f[0].n === p.n; })) return parts;
   }
-  if (got.size < 2) throw new Error('two DIFFERENT parts are needed');
-  const [[x1, y1], [x2, y2]] = [...got];
-  return y1.map((_, i) => gdiv(gmul(y1[i], x2) ^ gmul(y2[i], x1), x1 ^ x2));
+}
+
+// the code from two points of the line; with a third point, null unless it lies on the same line
+function joinPoints(pts) {
+  const [{ n: x1, bytes: y1 }, { n: x2, bytes: y2 }] = pts;
+  const s = y1.map((_, i) => gdiv(gmul(y1[i], x2) ^ gmul(y2[i], x1), x1 ^ x2));
+  for (const { n: x3, bytes: y3 } of pts.slice(2)) {
+    for (let i = 0; i < s.length; i++) if ((s[i] ^ gmul(gdiv(y1[i] ^ s[i], x1), x3)) !== y3[i]) return null;
+  }
+  return s;
+}
+
+// parts: two (or three) texts of 24 words; the part number is detected by itself.
+// If old parts can be read more than one way, two parts are not enough to tell: the error says so
+// (err.candidates has every possible code) and the third part settles it.
+export function combineParts(texts) {
+  const fits = texts.map(partFits);
+  if (fits.some((f) => !f.length)) throw new Error('this is not a part of an xchain code (or the words have a mistake)');
+  const out = new Map();
+  const pick = (i, used, chosen) => {
+    if (i === fits.length) { const s = joinPoints(chosen); if (s) out.set(toHex(s), s); return; }
+    for (const f of fits[i]) if (!used.has(f.n)) pick(i + 1, new Set([...used, f.n]), [...chosen, f]);
+  };
+  pick(0, new Set(), []);
+  if (!out.size) throw new Error(texts.length > 2 ? 'these three parts are not from the same code' : 'two DIFFERENT parts are needed');
+  if (out.size > 1) { const e = new Error('these two parts can be read more than one way: add the third part'); e.candidates = [...out.values()]; throw e; }
+  return [...out.values()][0];
 }
 
 // ═════════════ key file and storage on the device (PBKDF2 + AES-GCM) ═════════════
